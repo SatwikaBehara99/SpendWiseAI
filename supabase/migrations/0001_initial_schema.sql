@@ -44,6 +44,7 @@ exception when duplicate_object then null; end $$;
 create or replace function public.handle_updated_at()
 returns trigger
 language plpgsql
+set search_path = public
 as $$
 begin
   new.updated_at = timezone('utc', now());
@@ -62,6 +63,7 @@ create table if not exists public.profiles (
   updated_at timestamptz not null default timezone('utc', now())
 );
 
+drop trigger if exists set_profiles_updated_at on public.profiles;
 create trigger set_profiles_updated_at
   before update on public.profiles
   for each row execute function public.handle_updated_at();
@@ -77,6 +79,7 @@ create table if not exists public.workspaces (
   updated_at timestamptz not null default timezone('utc', now())
 );
 
+drop trigger if exists set_workspaces_updated_at on public.workspaces;
 create trigger set_workspaces_updated_at
   before update on public.workspaces
   for each row execute function public.handle_updated_at();
@@ -158,6 +161,7 @@ create table if not exists public.bills_subscriptions (
 
 create index if not exists idx_bills_workspace_due on public.bills_subscriptions(workspace_id, next_due_date);
 
+drop trigger if exists set_bills_updated_at on public.bills_subscriptions;
 create trigger set_bills_updated_at
   before update on public.bills_subscriptions
   for each row execute function public.handle_updated_at();
@@ -187,6 +191,7 @@ create index if not exists idx_transactions_workspace_date on public.transaction
 create index if not exists idx_transactions_category on public.transactions(category_id);
 create index if not exists idx_transactions_user on public.transactions(user_id);
 
+drop trigger if exists set_transactions_updated_at on public.transactions;
 create trigger set_transactions_updated_at
   before update on public.transactions
   for each row execute function public.handle_updated_at();
@@ -207,6 +212,7 @@ create table if not exists public.budgets (
 
 create index if not exists idx_budgets_workspace_month on public.budgets(workspace_id, month);
 
+drop trigger if exists set_budgets_updated_at on public.budgets;
 create trigger set_budgets_updated_at
   before update on public.budgets
   for each row execute function public.handle_updated_at();
