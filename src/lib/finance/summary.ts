@@ -1,0 +1,292 @@
+export interface DashboardCategoryRef {
+  id: string;
+  name: string;
+  color: string;
+  icon: string;
+}
+
+export interface DashboardTransactionItem {
+  id: string;
+  type: "income" | "expense";
+  amount: number;
+  currency: string;
+  description: string;
+  merchant: string | null;
+  transaction_date: string;
+  payment_method: string | null;
+  category: DashboardCategoryRef | null;
+}
+
+export interface RawDashboardTransactionRow {
+  id: string;
+  type: "income" | "expense";
+  amount: number | string;
+  currency: string;
+  description: string;
+  merchant: string | null;
+  transaction_date: string;
+  payment_method: string | null;
+  category: DashboardCategoryRef | DashboardCategoryRef[] | null;
+}
+
+export interface CategoryBreakdownItem {
+  categoryId: string;
+  name: string;
+  color: string;
+  amount: number;
+  percentage: number;
+  count: number;
+}
+
+export interface MonthlyCashflowPoint {
+  monthKey: string;
+  label: string;
+  fullLabel: string;
+  income: number;
+  expenses: number;
+  net: number;
+}
+
+export interface FinancialDashboardSummary {
+  totalBalance: number;
+  totalIncome: number;
+  totalExpenses: number;
+  monthlyIncome: number;
+  monthlyExpenses: number;
+  monthlySavings: number;
+  monthlySavingsRatePct: number | null;
+  currentMonthKey: string;
+  currentMonthLabel: string;
+  transactionCount: number;
+  recentTransactions: DashboardTransactionItem[];
+  expenseByCategoryCurrentMonth: CategoryBreakdownItem[];
+  expenseByCategoryAllTime: CategoryBreakdownItem[];
+  monthlySeries: MonthlyCashflowPoint[];
+  hasCashflowData: boolean;
+}
+
+export function parseAmount(value: number | string | null | undefined): number {
+  if (typeof value === "number") {
+    return Number.isFinite(value) ? value : 0;
+  }
+  if (typeof value === "string") {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+  return 0;
+}
+
+export function getMonthKeyFromDateString(dateStr: string): string {
+  return dateStr.slice(0, 7);
+}
+
+export function getMonthKey(date: Date): string {
+  const year = date.getUTCFullYear();
+  const month = String(date.getUTCMonth() + 1).padStart(2, "0");
+  return `${year}-${month}`;
+}
+
+export function getRecentMonths(
+  referenceDate: Date,
+  count = 6
+): Array<{ monthKey: string; label: string; fullLabel: string }> {
+  const shortFmt = new Intl.DateTimeFormat("en-US", {
+    month: "short",
+    timeZone: "UTC",
+  });
+  const fullFmt = new Intl.DateTimeFormat("en-US", {
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+
+  const baseYear = referenceDate.getUTCFullYear();
+  const baseMonth = referenceDate.getUTCMonth();
+  const result: Array<{ monthKey: string; label: string; fullLabel: string }> = [];
+
+  for (let offset = count - 1; offset >= 0; offset -= 1) {
+    const d = new Date(Date.UTC(baseYear, baseMonth - offset, 1));
+    result.push({
+      monthKey: getMonthKey(d),
+      label: shortFmt.format(d),
+      fullLabel: fullFmt.format(d),
+    });
+  }
+
+  return result;
+}
+
+export function normalizeTransactions(
+  rows: RawDashboardTransactionRow[]
+): DashboardTransactionItem[] {
+  return rows.map((row) => {
+    const rawCat = Array.isArray(row.category)
+      ? row.category[0] ?? null
+      : row.category ?? null;
+
+    return {
+      id: row.id,
+      type: row.type,
+      amount: parseAmount(row.amount),
+      currency: row.currency,
+      description: row.description,
+      merchant: row.merchant,
+      transaction_date: row.transaction_date,
+      payment_method: row.payment_method,
+      category: rawCat,
+    };
+  });
+}
+
+export function aggregateExpensesByCategory(
+  transactions: DashboardTransactionItem[],
+  monthKeyFilter?: string
+): CategoryBreakdownItem[] {
+  const grouped = new Map<
+    string,
+    { categoryId: string; name: string; color: string; amount: number; count: number }
+  >();
+
+  let totalExpenses = 0;
+
+  for (const tx of transactions) {
+    if (tx.type !== "expense") continue;
+    if (
+      monthKeyFilter &&
+      getMonthKeyFromDateString(tx.transaction_date) !== monthKeyFilter
+    ) {
+      continue;
+    }
+
+    const amount = parseAmount(tx.amount);
+    if (amount <= 0) continue;
+
+    totalExpenses += amount;
+    const categoryId = tx.category?.id ?? "uncategorized";
+    const name = tx.category?.name ?? "Uncategorized";
+    const color = tx.category?.color ?? "#71717a";
+
+    const existing = grouped.get(categoryId);
+    if (existing) {
+      existing.amount += amount;
+      existing.count += 1;
+    } else {
+      grouped.set(categoryId, {
+        categoryId,
+        name,
+        color,
+        amount,
+        count: 1,
+      });
+    }
+  }
+
+  if (totalExpenses <= 0) {
+    return [];
+  }
+
+  return Array.from(grouped.values())
+    .sort((a, b) => b.amount - a.amount)
+    .map((item) => ({
+      ...item,
+      amount: Math.round(item.amount * 100) / 100,
+      percentage: Math.round((item.amount / totalExpenses) * 1000) / 10,
+    }));
+}
+
+export function buildFinancialDashboardSummary(
+  rawRows: RawDashboardTransactionRow[],
+  referenceDate: Date = new Date()
+): FinancialDashboardSummary {
+  const transactions = normalizeTransactions(rawRows);
+  const months = getRecentMonths(referenceDate, 6);
+  const currentMonth = months[months.length - 1];
+  const currentMonthKey = currentMonth.monthKey;
+
+  const monthlyMap = new Map<string, { income: number; expenses: number }>();
+  for (const m of months) {
+    monthlyMap.set(m.monthKey, { income: 0, expenses: 0 });
+  }
+
+  let totalIncome = 0;
+  let totalExpenses = 0;
+  let monthlyIncome = 0;
+  let monthlyExpenses = 0;
+
+  for (const tx of transactions) {
+    const amount = parseAmount(tx.amount);
+    const txMonthKey = getMonthKeyFromDateString(tx.transaction_date);
+
+    if (tx.type === "income") {
+      totalIncome += amount;
+      if (txMonthKey === currentMonthKey) {
+        monthlyIncome += amount;
+      }
+      const bucket = monthlyMap.get(txMonthKey);
+      if (bucket) {
+        bucket.income += amount;
+      }
+    } else {
+      totalExpenses += amount;
+      if (txMonthKey === currentMonthKey) {
+        monthlyExpenses += amount;
+      }
+      const bucket = monthlyMap.get(txMonthKey);
+      if (bucket) {
+        bucket.expenses += amount;
+      }
+    }
+  }
+
+  const round2 = (n: number) => Math.round(n * 100) / 100;
+
+  const totalIncomeRounded = round2(totalIncome);
+  const totalExpensesRounded = round2(totalExpenses);
+  const totalBalance = round2(totalIncomeRounded - totalExpensesRounded);
+  const monthlyIncomeRounded = round2(monthlyIncome);
+  const monthlyExpensesRounded = round2(monthlyExpenses);
+  const monthlySavings = round2(monthlyIncomeRounded - monthlyExpensesRounded);
+  const monthlySavingsRatePct =
+    monthlyIncomeRounded > 0
+      ? Math.round((monthlySavings / monthlyIncomeRounded) * 1000) / 10
+      : null;
+
+  const monthlySeries: MonthlyCashflowPoint[] = months.map((m) => {
+    const bucket = monthlyMap.get(m.monthKey) ?? { income: 0, expenses: 0 };
+    const inc = round2(bucket.income);
+    const exp = round2(bucket.expenses);
+    return {
+      monthKey: m.monthKey,
+      label: m.label,
+      fullLabel: m.fullLabel,
+      income: inc,
+      expenses: exp,
+      net: round2(inc - exp),
+    };
+  });
+
+  const hasCashflowData = monthlySeries.some(
+    (point) => point.income > 0 || point.expenses > 0
+  );
+
+  return {
+    totalBalance,
+    totalIncome: totalIncomeRounded,
+    totalExpenses: totalExpensesRounded,
+    monthlyIncome: monthlyIncomeRounded,
+    monthlyExpenses: monthlyExpensesRounded,
+    monthlySavings,
+    monthlySavingsRatePct,
+    currentMonthKey,
+    currentMonthLabel: currentMonth.fullLabel,
+    transactionCount: transactions.length,
+    recentTransactions: transactions.slice(0, 6),
+    expenseByCategoryCurrentMonth: aggregateExpensesByCategory(
+      transactions,
+      currentMonthKey
+    ),
+    expenseByCategoryAllTime: aggregateExpensesByCategory(transactions),
+    monthlySeries,
+    hasCashflowData,
+  };
+}
