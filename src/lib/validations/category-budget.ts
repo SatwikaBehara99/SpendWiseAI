@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { uuidSchema } from "@/lib/validations/transaction";
+import { uuidSchema } from "./transaction";
 
 const HEX_COLOR_REGEX = /^#[0-9a-fA-F]{6}$/;
 const MONTH_REGEX = /^\d{4}-\d{2}$/;

@@ -1,0 +1,210 @@
+import * as FileSystem from "expo-file-system/legacy";
+import * as Sharing from "expo-sharing";
+import { buildCsvDocument } from "@shared/lib/csv";
+import { parseAmount } from "@shared/lib/finance/summary";
+import type { AiInsightRow } from "@shared/types/database";
+import { resolveWorkspaceCurrency } from "./currency";
+import { getApiBaseUrl, isWebApiConfigured } from "./api-config";
+import { getSupabaseClient } from "./supabase";
+
+export { getApiBaseUrl, isWebApiConfigured };
+
+async function getAccessToken(): Promise<string> {
+  const supabase = getSupabaseClient();
+  const {
+    data: { session },
+    error,
+  } = await supabase.auth.getSession();
+
+  if (error || !session?.access_token) {
+    throw new Error("Your session expired. Please sign in again.");
+  }
+
+  return session.access_token;
+}
+
+export async function requestAiInsights(
+  periodDays: 30 | 60 | 90,
+  workspaceId: string
+): Promise<AiInsightRow> {
+  const baseUrl = getApiBaseUrl();
+  if (!baseUrl) {
+    throw new Error(
+      "AI Insights is unavailable until the Next.js web API is deployed and EXPO_PUBLIC_API_URL is configured."
+    );
+  }
+
+  const token = await getAccessToken();
+  const response = await fetch(`${baseUrl}/api/ai/insights`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ periodDays, workspaceId }),
+  });
+
+  const payload = (await response.json().catch(() => ({}))) as {
+    insight?: AiInsightRow;
+    error?: string;
+  };
+
+  if (!response.ok || !payload.insight) {
+    throw new Error(
+      payload.error ??
+        `AI Insights request failed (${response.status}). Check EXPO_PUBLIC_API_URL and GEMINI_API_KEY.`
+    );
+  }
+
+  return payload.insight;
+}
+
+export async function deleteAiInsightApi(
+  insightId: string,
+  workspaceId: string
+): Promise<void> {
+  const baseUrl = getApiBaseUrl();
+  if (!baseUrl) {
+    const supabase = getSupabaseClient();
+    const { error } = await supabase
+      .from("ai_insights")
+      .delete()
+      .eq("id", insightId)
+      .eq("workspace_id", workspaceId);
+    if (error) {
+      throw new Error("Unable to delete insight.");
+    }
+    return;
+  }
+
+  const token = await getAccessToken();
+  const url = `${baseUrl}/api/ai/insights?id=${encodeURIComponent(
+    insightId
+  )}&workspaceId=${encodeURIComponent(workspaceId)}`;
+
+  const response = await fetch(url, {
+    method: "DELETE",
+    headers: {
+      Authorization: `Bearer ${token}`,
+    },
+  });
+
+  const payload = (await response.json().catch(() => ({}))) as {
+    success?: boolean;
+    error?: string;
+  };
+
+  if (!response.ok || !payload.success) {
+    throw new Error(payload.error ?? "Unable to delete insight.");
+  }
+}
+
+async function generateCsvDirectlyFromSupabase(params: {
+  workspaceId: string;
+  from?: string | null;
+  to?: string | null;
+}): Promise<string> {
+  const supabase = getSupabaseClient();
+  let query = supabase
+    .from("transactions")
+    .select(
+      "transaction_date, type, description, amount, currency, payment_method, notes, category:categories(name)"
+    )
+    .eq("workspace_id", params.workspaceId);
+
+  if (params.from) query = query.gte("transaction_date", params.from);
+  if (params.to) query = query.lte("transaction_date", params.to);
+
+  const { data, error } = await query
+    .order("transaction_date", { ascending: false })
+    .order("created_at", { ascending: false })
+    .limit(5000);
+
+  if (error) {
+    throw new Error("Unable to export transactions right now.");
+  }
+
+  const csvRows = (data ?? []).map((row) => {
+    const cat = Array.isArray(row.category)
+      ? row.category[0] ?? null
+      : row.category ?? null;
+    return {
+      date: row.transaction_date,
+      type: row.type,
+      title: row.description,
+      category: cat?.name ?? "Uncategorized",
+      amount: parseAmount(row.amount).toFixed(2),
+      currency: resolveWorkspaceCurrency(row.currency),
+      payment_method: row.payment_method ?? "",
+      description: row.notes ?? "",
+    };
+  });
+
+  return buildCsvDocument(csvRows, [
+    { key: "date", header: "Date" },
+    { key: "type", header: "Type" },
+    { key: "title", header: "Title" },
+    { key: "category", header: "Category" },
+    { key: "amount", header: "Amount" },
+    { key: "currency", header: "Currency" },
+    { key: "payment_method", header: "Payment Method" },
+    { key: "description", header: "Description" },
+  ]);
+}
+
+export async function exportTransactionsCsv(params: {
+  workspaceId: string;
+  from?: string | null;
+  to?: string | null;
+}): Promise<string> {
+  const baseUrl = getApiBaseUrl();
+  let csvText: string;
+
+  if (baseUrl) {
+    const token = await getAccessToken();
+    const query = new URLSearchParams({ workspaceId: params.workspaceId });
+    if (params.from) query.set("from", params.from);
+    if (params.to) query.set("to", params.to);
+
+    const response = await fetch(
+      `${baseUrl}/api/export/csv?${query.toString()}`,
+      {
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+      }
+    );
+
+    if (!response.ok) {
+      const errPayload = (await response.json().catch(() => ({}))) as {
+        error?: string;
+      };
+      throw new Error(errPayload.error ?? "Unable to export CSV right now.");
+    }
+
+    csvText = await response.text();
+  } else {
+    csvText = await generateCsvDirectlyFromSupabase(params);
+  }
+
+  const baseDir = FileSystem.cacheDirectory ?? FileSystem.documentDirectory;
+  if (!baseDir) {
+    throw new Error("Local file storage is unavailable on this device.");
+  }
+
+  const fileUri = `${baseDir}spendwise-transactions-${Date.now()}.csv`;
+  await FileSystem.writeAsStringAsync(fileUri, csvText, {
+    encoding: FileSystem.EncodingType.UTF8,
+  });
+
+  const canShare = await Sharing.isAvailableAsync();
+  if (canShare) {
+    await Sharing.shareAsync(fileUri, {
+      mimeType: "text/csv",
+      dialogTitle: "Export SpendWise Transactions CSV",
+      UTI: "public.comma-separated-values-text",
+    });
+  }
+
+  return fileUri;
+}

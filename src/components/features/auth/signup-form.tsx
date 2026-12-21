@@ -153,10 +153,10 @@ export function SignUpForm() {
             <MailCheck className="size-6" />
           </div>
           <CardTitle className="text-2xl font-semibold tracking-tight">
-            Check your email
+            Account created!
           </CardTitle>
           <CardDescription>
-            We sent a verification link to{" "}
+            Account created! Please verify your email to continue. Confirmation link sent to{" "}
             <span className="font-medium text-foreground">{confirmationEmail}</span>.
           </CardDescription>
         </CardHeader>
@@ -184,10 +184,22 @@ export function SignUpForm() {
             >
               {isResending ? "Sending..." : "Resend verification email"}
             </Button>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                setConfirmationEmail(null);
+                setResendNotice(null);
+                setFormError(null);
+              }}
+              className="h-10 w-full cursor-pointer"
+            >
+              Change email address
+            </Button>
             <Link
               href="/login"
               className={buttonVariants({
-                variant: "outline",
+                variant: "ghost",
                 className: "h-10 w-full",
               })}
             >
