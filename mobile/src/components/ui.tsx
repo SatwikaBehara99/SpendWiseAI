@@ -137,6 +137,40 @@ export function InputField({
   );
 }
 
+/**
+ * Accessible 44x44dp eye toggle for password fields so each field toggles independently.
+ */
+export function PasswordVisibilityToggle({
+  visible,
+  onToggle,
+  label,
+}: {
+  visible: boolean;
+  onToggle: () => void;
+  label: string;
+}) {
+  const { theme } = useAppTheme();
+  return (
+    <Pressable
+      onPress={onToggle}
+      hitSlop={6}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{ checked: visible }}
+      style={({ pressed }) => [
+        styles.eyeButton,
+        { opacity: pressed ? 0.65 : 1 },
+      ]}
+    >
+      <Ionicons
+        name={visible ? "eye-off-outline" : "eye-outline"}
+        size={20}
+        color={theme.textMuted}
+      />
+    </Pressable>
+  );
+}
+
 export function StatusBanner({
   kind,
   message,
@@ -299,6 +333,13 @@ const styles = StyleSheet.create({
     flex: 1,
     fontSize: 15,
     paddingVertical: 10,
+  },
+  eyeButton: {
+    minWidth: 44,
+    minHeight: 44,
+    alignItems: "center",
+    justifyContent: "center",
+    marginRight: -8,
   },
   errorText: {
     fontSize: 12,

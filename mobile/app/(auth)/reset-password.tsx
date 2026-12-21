@@ -5,13 +5,21 @@ import { resetPasswordSchema } from "@shared/lib/validations/auth";
 import { mapAuthErrorMessage } from "@shared/lib/auth/errors";
 import { useAppTheme } from "@/context/ThemeContext";
 import { getSupabaseClient } from "@/lib/supabase";
-import { Card, InputField, PrimaryButton, StatusBanner } from "@/components/ui";
+import {
+  Card,
+  InputField,
+  PasswordVisibilityToggle,
+  PrimaryButton,
+  StatusBanner,
+} from "@/components/ui";
 
 export default function ResetPasswordScreen() {
   const { theme } = useAppTheme();
   const router = useRouter();
   const [password, setPassword] = React.useState("");
   const [confirmPassword, setConfirmPassword] = React.useState("");
+  const [showPassword, setShowPassword] = React.useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = React.useState(false);
   const [fieldErrors, setFieldErrors] = React.useState<Record<string, string | undefined>>({});
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
   const [loading, setLoading] = React.useState(false);
@@ -67,17 +75,35 @@ export default function ResetPasswordScreen() {
           label="New password"
           value={password}
           onChangeText={setPassword}
-          secureTextEntry
+          secureTextEntry={!showPassword}
           placeholder="8+ chars, upper, lower & number"
           error={fieldErrors.password}
+          rightElement={
+            <PasswordVisibilityToggle
+              visible={showPassword}
+              onToggle={() => setShowPassword((prev) => !prev)}
+              label={showPassword ? "Hide new password" : "Show new password"}
+            />
+          }
         />
         <InputField
           label="Confirm password"
           value={confirmPassword}
           onChangeText={setConfirmPassword}
-          secureTextEntry
+          secureTextEntry={!showConfirmPassword}
           placeholder="Repeat new password"
           error={fieldErrors.confirmPassword}
+          rightElement={
+            <PasswordVisibilityToggle
+              visible={showConfirmPassword}
+              onToggle={() => setShowConfirmPassword((prev) => !prev)}
+              label={
+                showConfirmPassword
+                  ? "Hide confirm password"
+                  : "Show confirm password"
+              }
+            />
+          }
         />
         <PrimaryButton
           label="Update Password"

@@ -153,6 +153,26 @@ export default function BillsScreen() {
     }
   }
 
+  async function handleToggleBillStatus(bill: BillListItem) {
+    if (!activeWorkspace) return;
+    const nextStatus = bill.status === "active" ? "paused" : "active";
+    setErrorMsg(null);
+    setStatusMsg(null);
+    try {
+      await updateWorkspaceBillStatus(activeWorkspace.id, bill.id, nextStatus);
+      setStatusMsg(
+        nextStatus === "paused"
+          ? `${bill.name} paused.`
+          : `${bill.name} resumed.`
+      );
+      await load();
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "Could not update bill status."
+      );
+    }
+  }
+
   function confirmDelete(bill: BillListItem) {
     if (!activeWorkspace) return;
     Alert.alert("Delete bill", `Remove "${bill.name}"?`, [
@@ -264,13 +284,7 @@ export default function BillsScreen() {
                   />
                 </View>
                 <Pressable
-                  onPress={() =>
-                    updateWorkspaceBillStatus(
-                      activeWorkspace!.id,
-                      bill.id,
-                      bill.status === "active" ? "paused" : "active"
-                    ).then(load)
-                  }
+                  onPress={() => handleToggleBillStatus(bill)}
                   style={[styles.smallAction, { borderColor: theme.border }]}
                 >
                   <Text style={{ fontSize: 12, color: theme.text }}>

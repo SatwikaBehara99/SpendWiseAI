@@ -17,6 +17,7 @@ import {
   ANDROID_RESET_CALLBACK_URL,
   parseAuthDeepLink,
 } from "../src/lib/auth-redirect";
+import { signUpSchema } from "../../src/lib/validations/auth";
 
 test("mobile INR currency formatter and fallback work identically to web", () => {
   assert.equal(resolveWorkspaceCurrency(undefined, undefined), "INR");
@@ -92,4 +93,30 @@ test("Android auth redirect constants and deep-link parser work across PKCE, OTP
       errorDescription: "Email link is invalid or has expired",
     }
   );
+});
+
+test("mobile signup schema enforces password strength and confirmPassword matching", () => {
+  const mismatch = signUpSchema.safeParse({
+    fullName: "Aarav Sharma",
+    email: "aarav@example.com",
+    password: "Password123",
+    confirmPassword: "Password124",
+  });
+  assert.equal(mismatch.success, false);
+
+  const weak = signUpSchema.safeParse({
+    fullName: "Aarav Sharma",
+    email: "aarav@example.com",
+    password: "weak",
+    confirmPassword: "weak",
+  });
+  assert.equal(weak.success, false);
+
+  const valid = signUpSchema.safeParse({
+    fullName: "Aarav Sharma",
+    email: "Aarav@Example.com",
+    password: "Password123",
+    confirmPassword: "Password123",
+  });
+  assert.equal(valid.success, true);
 });

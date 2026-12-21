@@ -165,13 +165,36 @@ export default function TransactionsScreen() {
             />
             <TextInput
               value={searchText}
-              onChangeText={setSearchText}
+              onChangeText={(text) => {
+                setSearchText(text);
+                if (!text.trim() && appliedSearch) {
+                  setAppliedSearch("");
+                }
+              }}
               onSubmitEditing={() => setAppliedSearch(searchText.trim())}
               placeholder="Search title, notes, or method..."
               placeholderTextColor={theme.textMuted}
               returnKeyType="search"
               style={[styles.searchInput, { color: theme.text }]}
             />
+            {searchText.length > 0 ? (
+              <Pressable
+                onPress={() => {
+                  setSearchText("");
+                  setAppliedSearch("");
+                }}
+                hitSlop={8}
+                accessibilityRole="button"
+                accessibilityLabel="Clear search"
+                style={{ padding: 4 }}
+              >
+                <Ionicons
+                  name="close-circle"
+                  size={18}
+                  color={theme.textMuted}
+                />
+              </Pressable>
+            ) : null}
           </View>
           {activeWorkspace?.role !== "viewer" ? (
             <Pressable
