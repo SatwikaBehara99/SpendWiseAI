@@ -17,6 +17,7 @@ import { getSupabaseClient } from "@/lib/supabase";
 import {
   Card,
   InputField,
+  PasswordVisibilityToggle,
   PrimaryButton,
   StatusBanner,
 } from "@/components/ui";
@@ -32,6 +33,7 @@ export default function VerifyEmailScreen() {
   );
   const [editingEmail, setEditingEmail] = React.useState(false);
   const [passwordCheck, setPasswordCheck] = React.useState("");
+  const [showPasswordCheck, setShowPasswordCheck] = React.useState(false);
   const [showPasswordPrompt, setShowPasswordPrompt] = React.useState(false);
 
   const [isResending, setIsResending] = React.useState(false);
@@ -211,8 +213,15 @@ export default function VerifyEmailScreen() {
             label="Password (if verified on another device)"
             value={passwordCheck}
             onChangeText={setPasswordCheck}
-            secureTextEntry
+            secureTextEntry={!showPasswordCheck}
             placeholder="Enter your password to continue"
+            rightElement={
+              <PasswordVisibilityToggle
+                visible={showPasswordCheck}
+                onToggle={() => setShowPasswordCheck((prev) => !prev)}
+                label={showPasswordCheck ? "Hide password" : "Show password"}
+              />
+            }
           />
         ) : null}
 

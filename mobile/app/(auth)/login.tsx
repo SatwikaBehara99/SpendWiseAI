@@ -19,6 +19,7 @@ import { getSupabaseClient, isSupabaseConfigured } from "@/lib/supabase";
 import {
   Card,
   InputField,
+  PasswordVisibilityToggle,
   PrimaryButton,
   StatusBanner,
 } from "@/components/ui";
@@ -173,16 +174,11 @@ export default function LoginScreen() {
               placeholder="Enter password"
               error={fieldErrors.password}
               rightElement={
-                <Pressable
-                  onPress={() => setShowPassword((prev) => !prev)}
-                  hitSlop={10}
-                >
-                  <Ionicons
-                    name={showPassword ? "eye-off-outline" : "eye-outline"}
-                    size={20}
-                    color={theme.textMuted}
-                  />
-                </Pressable>
+                <PasswordVisibilityToggle
+                  visible={showPassword}
+                  onToggle={() => setShowPassword((prev) => !prev)}
+                  label={showPassword ? "Hide password" : "Show password"}
+                />
               }
             />
 

@@ -60,6 +60,12 @@ export default function SettingsScreen() {
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
   const [statusMsg, setStatusMsg] = React.useState<string | null>(null);
 
+  React.useEffect(() => {
+    if (!profile) return;
+    setFullName(profile.full_name ?? "");
+    setDefaultCurrency(resolveWorkspaceCurrency(profile.default_currency));
+  }, [profile]);
+
   const loadSettings = React.useCallback(async () => {
     if (!activeWorkspace || !user) return;
     const canViewSent =
@@ -218,13 +224,21 @@ export default function SettingsScreen() {
         text: "Remove",
         style: "destructive",
         onPress: async () => {
-          const supabase = getSupabaseClient();
-          const { error } = await supabase
-            .from("workspace_members")
-            .delete()
-            .eq("id", member.id);
-          if (error) setErrorMsg("Unable to remove member.");
-          else void loadSettings();
+          try {
+            const supabase = getSupabaseClient();
+            const { error } = await supabase
+              .from("workspace_members")
+              .delete()
+              .eq("id", member.id);
+            if (error) {
+              setErrorMsg("Unable to remove member.");
+              return;
+            }
+            setStatusMsg(`${member.email} removed from workspace.`);
+            await loadSettings();
+          } catch {
+            setErrorMsg("Unable to remove member.");
+          }
         },
       },
     ]);
