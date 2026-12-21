@@ -9,7 +9,6 @@ import {
   View,
 } from "react-native";
 import { Link, useRouter } from "expo-router";
-import { Ionicons } from "@expo/vector-icons";
 import { signUpSchema } from "@shared/lib/validations/auth";
 import { mapAuthErrorMessage } from "@shared/lib/auth/errors";
 import { useAppTheme } from "@/context/ThemeContext";
@@ -18,6 +17,7 @@ import { getSupabaseClient, isSupabaseConfigured } from "@/lib/supabase";
 import {
   Card,
   InputField,
+  PasswordVisibilityToggle,
   PrimaryButton,
   StatusBanner,
 } from "@/components/ui";
@@ -30,7 +30,8 @@ export default function SignupScreen() {
   const [email, setEmail] = React.useState("");
   const [password, setPassword] = React.useState("");
   const [confirmPassword, setConfirmPassword] = React.useState("");
-  const [showPass, setShowPass] = React.useState(false);
+  const [showPassword, setShowPassword] = React.useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = React.useState(false);
   const [fieldErrors, setFieldErrors] = React.useState<Record<string, string | undefined>>({});
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = React.useState(false);
@@ -140,29 +141,35 @@ export default function SignupScreen() {
             label="Password"
             value={password}
             onChangeText={setPassword}
-            secureTextEntry={!showPass}
+            secureTextEntry={!showPassword}
             placeholder="8+ chars, upper, lower & number"
             error={fieldErrors.password}
             rightElement={
-              <Pressable
-                onPress={() => setShowPass((p) => !p)}
-                hitSlop={10}
-              >
-                <Ionicons
-                  name={showPass ? "eye-off-outline" : "eye-outline"}
-                  size={20}
-                  color={theme.textMuted}
-                />
-              </Pressable>
+              <PasswordVisibilityToggle
+                visible={showPassword}
+                onToggle={() => setShowPassword((prev) => !prev)}
+                label={showPassword ? "Hide password" : "Show password"}
+              />
             }
           />
           <InputField
             label="Confirm password"
             value={confirmPassword}
             onChangeText={setConfirmPassword}
-            secureTextEntry={!showPass}
+            secureTextEntry={!showConfirmPassword}
             placeholder="Repeat password"
             error={fieldErrors.confirmPassword}
+            rightElement={
+              <PasswordVisibilityToggle
+                visible={showConfirmPassword}
+                onToggle={() => setShowConfirmPassword((prev) => !prev)}
+                label={
+                  showConfirmPassword
+                    ? "Hide confirm password"
+                    : "Show confirm password"
+                }
+              />
+            }
           />
 
           <PrimaryButton
