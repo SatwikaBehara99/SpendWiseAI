@@ -1,0 +1,95 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  formatCurrency,
+  formatShortDate,
+  resolveWorkspaceCurrency,
+} from "../src/lib/currency";
+import {
+  buildReceiptStoragePath,
+  isReceiptPathValidForWorkspace,
+} from "../../src/lib/finance/receipts";
+import { computeBudgetProgressList } from "../../src/lib/finance/budgets-math";
+import { computeNextDueDate } from "../../src/lib/finance/bills-math";
+import { getApiBaseUrl, isWebApiConfigured } from "../src/lib/api-config";
+import {
+  ANDROID_AUTH_CALLBACK_URL,
+  ANDROID_RESET_CALLBACK_URL,
+  parseAuthDeepLink,
+} from "../src/lib/auth-redirect";
+
+test("mobile INR currency formatter and fallback work identically to web", () => {
+  assert.equal(resolveWorkspaceCurrency(undefined, undefined), "INR");
+  assert.equal(resolveWorkspaceCurrency("USD", "INR"), "INR");
+  assert.equal(resolveWorkspaceCurrency("GBP", "INR"), "GBP");
+
+  assert.equal(formatCurrency(50000), "₹50,000.00");
+  assert.equal(formatCurrency(123456.78, "USD"), "₹1,23,456.78");
+  assert.equal(formatShortDate("2026-12-15"), "15 Dec 2026");
+});
+
+test("mobile shares receipt path builder and budget/bill math without duplication", () => {
+  const wsId = "11111111-1111-4111-8111-111111111111";
+  const userId = "22222222-2222-4222-8222-222222222222";
+  const receiptPath = buildReceiptStoragePath(wsId, userId, "bill photo.jpg");
+  assert.equal(isReceiptPathValidForWorkspace(receiptPath, wsId), true);
+
+  const budgetResult = computeBudgetProgressList(
+    [
+      {
+        id: "b1",
+        category_id: null,
+        month: "2026-12-01",
+        limit_amount: 10000,
+        alert_threshold_pct: 80,
+        category: null,
+      },
+    ],
+    [{ category_id: null, amount: 8500 }]
+  );
+  assert.equal(budgetResult.overallBudget?.status, "warning");
+  assert.equal(budgetResult.overallBudget?.remaining_amount, 1500);
+
+  assert.equal(computeNextDueDate("2026-01-31", "monthly"), "2026-02-28");
+});
+
+test("EXPO_PUBLIC_API_URL is safely optional when unset or placeholder", () => {
+  assert.equal(isWebApiConfigured(undefined), false);
+  assert.equal(isWebApiConfigured(""), false);
+  assert.equal(isWebApiConfigured("https://your-vercel-domain.vercel.app"), false);
+  assert.equal(getApiBaseUrl(undefined), null);
+
+  assert.equal(isWebApiConfigured("https://spendwise.vercel.app/"), true);
+  assert.equal(
+    getApiBaseUrl("https://spendwise.vercel.app/"),
+    "https://spendwise.vercel.app"
+  );
+});
+
+test("Android auth redirect constants and deep-link parser work across PKCE, OTP, and error URLs", () => {
+  assert.equal(ANDROID_AUTH_CALLBACK_URL, "spendwise://auth/callback");
+  assert.equal(
+    ANDROID_RESET_CALLBACK_URL,
+    "spendwise://auth/callback?type=recovery"
+  );
+
+  assert.deepEqual(
+    parseAuthDeepLink("spendwise://auth/callback?code=abc-123"),
+    { code: "abc-123" }
+  );
+  assert.deepEqual(
+    parseAuthDeepLink(
+      "spendwise:///auth/callback?type=recovery#access_token=tok&refresh_token=ref"
+    ),
+    { type: "recovery", accessToken: "tok", refreshToken: "ref" }
+  );
+  assert.deepEqual(
+    parseAuthDeepLink(
+      "spendwise://auth/callback?error=access_denied&error_description=Email+link+is+invalid+or+has+expired"
+    ),
+    {
+      error: "access_denied",
+      errorDescription: "Email link is invalid or has expired",
+    }
+  );
+});

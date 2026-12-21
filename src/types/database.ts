@@ -134,3 +134,298 @@ export interface AiInsightRow {
   model: string;
   created_at: string;
 }
+
+type StrictRow<T> = {
+  [K in keyof T]: T[K];
+};
+
+type StrictInsert<T, OptionalKeys extends keyof T> = {
+  [K in Exclude<keyof T, OptionalKeys>]: T[K];
+} & {
+  [K in OptionalKeys]?: T[K];
+};
+
+type StrictUpdate<T> = {
+  [K in keyof T]?: T[K];
+};
+
+export type Database = {
+  public: {
+    Tables: {
+      profiles: {
+        Row: StrictRow<ProfileRow>;
+        Insert: StrictInsert<
+          ProfileRow,
+          "full_name" | "avatar_url" | "default_currency" | "created_at" | "updated_at"
+        >;
+        Update: StrictUpdate<ProfileRow>;
+        Relationships: [];
+      };
+      workspaces: {
+        Row: StrictRow<WorkspaceRow>;
+        Insert: StrictInsert<
+          WorkspaceRow,
+          "id" | "type" | "currency" | "created_at" | "updated_at"
+        >;
+        Update: StrictUpdate<WorkspaceRow>;
+        Relationships: [
+          {
+            foreignKeyName: "workspaces_created_by_fkey";
+            columns: ["created_by"];
+            isOneToOne: false;
+            referencedRelation: "profiles";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
+      workspace_members: {
+        Row: StrictRow<WorkspaceMemberRow>;
+        Insert: StrictInsert<WorkspaceMemberRow, "id" | "role" | "joined_at">;
+        Update: StrictUpdate<WorkspaceMemberRow>;
+        Relationships: [
+          {
+            foreignKeyName: "workspace_members_workspace_id_fkey";
+            columns: ["workspace_id"];
+            isOneToOne: false;
+            referencedRelation: "workspaces";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "workspace_members_user_id_fkey";
+            columns: ["user_id"];
+            isOneToOne: false;
+            referencedRelation: "profiles";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
+      workspace_invitations: {
+        Row: StrictRow<WorkspaceInvitationRow>;
+        Insert: StrictInsert<
+          WorkspaceInvitationRow,
+          "id" | "role" | "token" | "status" | "expires_at" | "created_at"
+        >;
+        Update: StrictUpdate<WorkspaceInvitationRow>;
+        Relationships: [
+          {
+            foreignKeyName: "workspace_invitations_workspace_id_fkey";
+            columns: ["workspace_id"];
+            isOneToOne: false;
+            referencedRelation: "workspaces";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "workspace_invitations_invited_by_fkey";
+            columns: ["invited_by"];
+            isOneToOne: false;
+            referencedRelation: "profiles";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
+      categories: {
+        Row: StrictRow<CategoryRow>;
+        Insert: StrictInsert<
+          CategoryRow,
+          "id" | "workspace_id" | "icon" | "color" | "is_system" | "created_by" | "created_at"
+        >;
+        Update: StrictUpdate<CategoryRow>;
+        Relationships: [
+          {
+            foreignKeyName: "categories_workspace_id_fkey";
+            columns: ["workspace_id"];
+            isOneToOne: false;
+            referencedRelation: "workspaces";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "categories_created_by_fkey";
+            columns: ["created_by"];
+            isOneToOne: false;
+            referencedRelation: "profiles";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
+      bills_subscriptions: {
+        Row: StrictRow<BillSubscriptionRow>;
+        Insert: StrictInsert<
+          BillSubscriptionRow,
+          | "id"
+          | "category_id"
+          | "vendor"
+          | "kind"
+          | "currency"
+          | "frequency"
+          | "autopay"
+          | "status"
+          | "reminder_days_before"
+          | "notes"
+          | "created_at"
+          | "updated_at"
+        >;
+        Update: StrictUpdate<BillSubscriptionRow>;
+        Relationships: [
+          {
+            foreignKeyName: "bills_subscriptions_workspace_id_fkey";
+            columns: ["workspace_id"];
+            isOneToOne: false;
+            referencedRelation: "workspaces";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "bills_subscriptions_category_id_fkey";
+            columns: ["category_id"];
+            isOneToOne: false;
+            referencedRelation: "categories";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "bills_subscriptions_created_by_fkey";
+            columns: ["created_by"];
+            isOneToOne: false;
+            referencedRelation: "profiles";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
+      transactions: {
+        Row: StrictRow<TransactionRow>;
+        Insert: StrictInsert<
+          TransactionRow,
+          | "id"
+          | "category_id"
+          | "bill_id"
+          | "currency"
+          | "merchant"
+          | "transaction_date"
+          | "payment_method"
+          | "notes"
+          | "receipt_path"
+          | "is_recurring"
+          | "created_at"
+          | "updated_at"
+        >;
+        Update: StrictUpdate<TransactionRow>;
+        Relationships: [
+          {
+            foreignKeyName: "transactions_workspace_id_fkey";
+            columns: ["workspace_id"];
+            isOneToOne: false;
+            referencedRelation: "workspaces";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "transactions_user_id_fkey";
+            columns: ["user_id"];
+            isOneToOne: false;
+            referencedRelation: "profiles";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "transactions_category_id_fkey";
+            columns: ["category_id"];
+            isOneToOne: false;
+            referencedRelation: "categories";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "transactions_bill_id_fkey";
+            columns: ["bill_id"];
+            isOneToOne: false;
+            referencedRelation: "bills_subscriptions";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
+      budgets: {
+        Row: StrictRow<BudgetRow>;
+        Insert: StrictInsert<
+          BudgetRow,
+          "id" | "category_id" | "alert_threshold_pct" | "created_at" | "updated_at"
+        >;
+        Update: StrictUpdate<BudgetRow>;
+        Relationships: [
+          {
+            foreignKeyName: "budgets_workspace_id_fkey";
+            columns: ["workspace_id"];
+            isOneToOne: false;
+            referencedRelation: "workspaces";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "budgets_category_id_fkey";
+            columns: ["category_id"];
+            isOneToOne: false;
+            referencedRelation: "categories";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "budgets_created_by_fkey";
+            columns: ["created_by"];
+            isOneToOne: false;
+            referencedRelation: "profiles";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
+      ai_insights: {
+        Row: StrictRow<AiInsightRow>;
+        Insert: StrictInsert<AiInsightRow, "id" | "recommendations" | "created_at">;
+        Update: StrictUpdate<AiInsightRow>;
+        Relationships: [
+          {
+            foreignKeyName: "ai_insights_workspace_id_fkey";
+            columns: ["workspace_id"];
+            isOneToOne: false;
+            referencedRelation: "workspaces";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "ai_insights_requested_by_fkey";
+            columns: ["requested_by"];
+            isOneToOne: false;
+            referencedRelation: "profiles";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
+    };
+    Views: Record<string, never>;
+    Functions: {
+      accept_workspace_invitation: {
+        Args: {
+          invite_token: string;
+        };
+        Returns: string;
+      };
+      current_user_email: {
+        Args: Record<PropertyKey, never>;
+        Returns: string;
+      };
+      has_workspace_role: {
+        Args: {
+          ws_id: string;
+          allowed_roles: WorkspaceRole[];
+        };
+        Returns: boolean;
+      };
+      is_workspace_member: {
+        Args: {
+          ws_id: string;
+        };
+        Returns: boolean;
+      };
+    };
+    Enums: {
+      workspace_type: WorkspaceType;
+      workspace_role: WorkspaceRole;
+      invitation_status: InvitationStatus;
+      transaction_type: TransactionType;
+      bill_kind: BillKind;
+      recurrence_frequency: RecurrenceFrequency;
+      bill_status: BillStatus;
+    };
+    CompositeTypes: Record<string, never>;
+  };
+};
