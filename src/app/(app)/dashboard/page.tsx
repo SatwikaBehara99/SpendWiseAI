@@ -25,8 +25,10 @@ import {
 import { SummaryCards } from "@/components/features/dashboard/summary-cards";
 import { RecentTransactionsCard } from "@/components/features/dashboard/recent-transactions-card";
 import { DashboardSkeleton } from "@/components/features/dashboard/dashboard-skeleton";
-import { MonthlyCashflowChart } from "@/components/charts/monthly-cashflow-chart";
-import { ExpenseCategoryChart } from "@/components/charts/expense-category-chart";
+import {
+  LazyExpenseCategoryChart,
+  LazyMonthlyCashflowChart,
+} from "@/components/charts/lazy-charts";
 
 export const metadata: Metadata = {
   title: "Dashboard — SpendWise AI",
@@ -39,7 +41,7 @@ async function DashboardContent() {
     redirect("/login");
   }
 
-  const { user, profile, activeWorkspace, systemCategoryCount } = context;
+  const { user, profile, activeWorkspace } = context;
 
   const displayName =
     profile?.full_name?.trim() ||
@@ -56,9 +58,9 @@ async function DashboardContent() {
 
   const dashboardResult = activeWorkspace
     ? await getWorkspaceDashboardData(activeWorkspace.id)
-    : { summary: null, error: null };
+    : { summary: null, systemCategoryCount: 0, error: null };
 
-  const { summary, error: dashboardError } = dashboardResult;
+  const { summary, systemCategoryCount, error: dashboardError } = dashboardResult;
 
   return (
     <div className="mx-auto max-w-6xl space-y-6">
@@ -137,7 +139,7 @@ async function DashboardContent() {
 
           <div className="grid gap-6 lg:grid-cols-12">
             <div className="lg:col-span-7">
-              <MonthlyCashflowChart
+              <LazyMonthlyCashflowChart
                 data={summary.monthlySeries}
                 hasData={summary.hasCashflowData}
                 currency={currency}
@@ -145,7 +147,7 @@ async function DashboardContent() {
             </div>
 
             <div className="lg:col-span-5">
-              <ExpenseCategoryChart
+              <LazyExpenseCategoryChart
                 currentMonthData={summary.expenseByCategoryCurrentMonth}
                 allTimeData={summary.expenseByCategoryAllTime}
                 currentMonthLabel={summary.currentMonthLabel}

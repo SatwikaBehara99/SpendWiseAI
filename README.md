@@ -1,36 +1,172 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# SpendWise AI — Personal & Family Finance Platform (Web + Android)
 
-## Getting Started
+SpendWise AI is a full-stack personal and shared family finance management platform built with **Next.js 16 (App Router)** for the web, **React Native + Expo SDK 54 (Expo Router)** for Android, and **Supabase Cloud (PostgreSQL + Row-Level Security + Auth + Storage)** as a single shared backend, featuring server-side **Google Gemini** spending insights and Indian Rupee (`INR / ₹`, `en-IN`) formatting across both platforms.
 
-First, run the development server:
+---
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+## Architecture Overview
+
+```text
+┌─────────────────────────────┐      ┌──────────────────────────────────┐
+│     Next.js 16 Web App      │      │   React Native + Expo Android    │
+│  src/app/(auth) & (app)     │      │   mobile/app/(auth) & (tabs)     │
+│  SSR + Recharts + Tailwind  │      │   Expo Router + RN SVG + Camera  │
+└──────────────┬──────────────┘      └───────────┬──────────────┬───────┘
+               │ SSR Cookies (@supabase/ssr)     │ Direct RLS   │ Bearer JWT
+               │                                 │ Queries      │ (/api/ai/insights,
+               │                                 ▼              │  /api/export/csv)
+               ├─────────────────────────────────┼──────────────┘
+               ▼                                 ▼
+┌──────────────────────────────────────────────────────────────────────┐
+│                   Next.js Backend API & Proxy Layer                  │
+│  • src/proxy.ts (Next 16 session refresh & route guard)              │
+│  • src/lib/supabase/api-auth.ts (Cookie OR Bearer JWT auth resolver) │
+│  • POST /api/ai/insights  -> Server-only Google Gemini (@google/genai)│
+│  • GET  /api/export/csv   -> RFC-4180 + Formula-Safe CSV export      │
+└──────────────────────────────────┬───────────────────────────────────┘
+                                   │
+                                   ▼
+┌──────────────────────────────────────────────────────────────────────┐
+│                Shared Supabase Cloud PostgreSQL Backend              │
+│  • Auth: PKCE email confirmation, password reset, deep linking       │
+│  • PostgreSQL (9 tables) + RLS policies (`is_workspace_member`,      │
+│    `has_workspace_role`, `accept_workspace_invitation` RPC)           │
+│  • Storage: Private `receipts` bucket (<workspace_id>/<user_id>/...) │
+└──────────────────────────────────────────────────────────────────────┘
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+### Shared Business Logic (No Duplication)
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+Pure TypeScript modules inside `src/` (database types, Zod schemas, dashboard/analytics/budget/bill math, receipt path validation, and CSV escaping) have zero Next.js or DOM dependencies and are imported directly by both the Web app (`@/...`) and the Expo Android app (`@shared/...` via `mobile/metro.config.js` and `mobile/tsconfig.json`).
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+---
 
-## Learn More
+## Verified Technology Stack
 
-To learn more about Next.js, take a look at the following resources:
+- **Web**: Next.js `16.5.1` (App Router, Turbopack, `cacheComponents`, `proxy.ts`), React `19.3.1`, TypeScript, Tailwind CSS v4, shadcn/ui (`@base-ui/react`), Recharts `3.11.3`, Lucide React
+- **Mobile (Android)**: Expo SDK `54` (`expo ~54.0.38`), React Native `0.81.5`, Expo Router `~6.0.24`, TypeScript, `expo-secure-store` (chunked Keystore adapter), `react-native-svg`, `expo-image-picker`, `expo-notifications`, `expo-file-system`, `expo-sharing`, `expo-web-browser`
+- **Backend & Data**: Supabase Cloud (`@supabase/supabase-js`, `@supabase/ssr`), PostgreSQL with Row-Level Security, Supabase Storage (`receipts` bucket)
+- **AI & Validation**: `@google/genai` (server-side only in `src/lib/gemini/insights.ts`), Zod `^4.6.7`
+- **Deployment Targets**: Vercel (Web + `/api/*`), Expo EAS (`mobile/eas.json` preview APK / production AAB)
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+---
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+## Core Features (Web & Android)
 
-## Deploy on Vercel
+1. **Authentication & Security**: Email sign-up/sign-in, PKCE confirmation callback (`/auth/callback` on Web, `spendwise://auth/callback` deep link on Android), confirmation resend, forgot/reset password, and encrypted Android session persistence (`ChunkedSecureStoreAdapter` handling keys > 2 KB in `expo-secure-store`).
+2. **Financial Dashboard**: Live RLS-scoped KPI cards (`INR ₹`), 6-month income vs. expenses chart, category spending breakdown, and recent transactions with empty states and loading skeletons.
+3. **Transactions & Receipts**: Full income/expense CRUD, Zod validation (including transaction-type/category matching), search & multi-filter queries, pagination, camera/gallery receipt upload to the private `receipts` Storage bucket (`<= 5 MB` JPEG/PNG/WebP/PDF), and short-lived signed URL previews.
+4. **Categories**: 18 system categories plus custom workspace income/expense categories with color presets and owner/admin delete enforcement.
+5. **Monthly Budgets**: Overall monthly cap and per-category limits with real-time utilization bars, remaining rupee calculation, and threshold alert badges (`healthy`, `warning`, `exceeded`).
+6. **Bills & Subscriptions**: Due-date tracking, monthly recurring equivalent calculations, **Mark Paid** (logs expense transaction + advances `next_due_date` with month-end clamping), pause/resume, and local Android notification reminders (`expo-notifications`).
+7. **Analytics & CSV Export**: `3m` / `6m` / `12m` / `all` period cashflow trends, payment-method breakdown, and formula-injection-safe RFC-4180 CSV downloads (`/api/export/csv`).
+8. **AI Spending Insights**: Server-side Google Gemini analysis (`POST /api/ai/insights`) reading only aggregated metrics under RLS and storing structured recommendations in `ai_insights`. Fails gracefully (`503`) if `GEMINI_API_KEY` is unconfigured.
+9. **Personal & Family Workspaces**: Automatic Personal workspace creation on signup (`on_auth_user_created` DB trigger), workspace switcher, family workspace creation, email invitations (`accept_workspace_invitation` RPC), and role-based access (`owner`, `admin`, `member`, `viewer`).
+10. **Theme & Accessibility**: Light and Dark themes on both Web and Android (plus System preference on Android), responsive desktop/mobile drawers, scrollable modals, and consistent `en-IN` (`₹`) formatting.
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+---
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+## Database & Security Architecture
+
+PostgreSQL schema and RLS definitions live in `supabase/migrations/`:
+- `0001_initial_schema.sql`: 9 tables (`profiles`, `workspaces`, `workspace_members`, `workspace_invitations`, `categories`, `transactions`, `budgets`, `bills_subscriptions`, `ai_insights`) + signup profile/workspace trigger.
+- `0002_rls_policies.sql`: Strict workspace membership & role RLS policies (`is_workspace_member`, `has_workspace_role`, `accept_workspace_invitation`) with `search_path = public` and minimal function grants.
+- `0003_storage_receipts.sql`: Private `receipts` bucket enforcing `<workspace_id>/<user_id>/<filename>` object paths, 5 MB limit, and allowed MIME types.
+- `seed.sql`: Idempotent system income and expense categories (`ON CONFLICT DO NOTHING`).
+
+Key security invariants:
+- No `SUPABASE_SERVICE_ROLE_KEY` or `GEMINI_API_KEY` exists in browser bundles or the Android app.
+- Android accesses AI insights and CSV exports through `/api/*` using short-lived `Authorization: Bearer <access_token>` verified by `resolveApiAuthContext`.
+- Client-supplied workspace IDs and receipt paths are validated against RLS memberships and strict UUID path regexes.
+
+---
+
+## Performance Engineering Decisions
+
+1. **Middleware Prefetch Short-Circuit**: `src/lib/supabase/middleware.ts` skips duplicate remote `supabase.auth.getUser()` calls on Next.js `<Link>` prefetch requests (`Next-Router-Prefetch: 1` / `Purpose: prefetch`) when an auth cookie exists, letting Server Components verify the user once on actual render.
+2. **Next.js 16 Dynamic Connection Boundaries**: Added `await connection()` before auth/time-sensitive server checks in `src/app/(app)/layout.tsx`, `src/lib/auth/workspace.ts`, and `src/app/page.tsx` to satisfy `cacheComponents` and `partialPrefetching` without static-prerender `Date.now()` errors.
+3. **Code-Split Charts**: Dynamically loaded heavy Recharts visualizations via `next/dynamic(..., { ssr: false })` in `src/components/charts/lazy-charts.tsx`, reducing the largest client JS chunk from `415 KB` to `354.5 KB`.
+4. **Query Deduplication & Instant Skeletons**: Removed the extra `categories` count query from non-dashboard routes (moving it into `dashboard/page.tsx`'s `Promise.all`) and added `loading.tsx` streaming skeletons across all 8 authenticated app routes.
+5. **Paginated Queries**: Both Web (`10/page`) and Android (`15/page` Load More) paginate transaction history via Supabase `.range()`.
+
+---
+
+## Local Setup
+
+### Prerequisites
+- Node.js 20 LTS (or Node 22+) and npm
+- Supabase Cloud project with migrations `0001`–`0003` and `seed.sql` executed
+- Optional: Google Gemini API key (`GEMINI_API_KEY`) for `/insights`
+
+### 1. Web App (`D:\Projectss\SpendWiseAI`)
+```bash
+cp .env.local.example .env.local
+# Fill NEXT_PUBLIC_SUPABASE_URL, NEXT_PUBLIC_SUPABASE_ANON_KEY, NEXT_PUBLIC_APP_URL, GEMINI_API_KEY
+npm install
+npm run dev
+```
+
+In **Supabase Dashboard -> Authentication -> URL Configuration**:
+- Site URL: `http://localhost:3000`
+- Redirect URLs: `http://localhost:3000/auth/callback`, `spendwise://auth/callback`
+- Email OTP Expiry: `600` seconds (recommended minimum 10 minutes)
+
+### 2. Android App (`mobile/`)
+```bash
+cd mobile
+cp .env.example .env
+# Fill EXPO_PUBLIC_SUPABASE_URL, EXPO_PUBLIC_SUPABASE_ANON_KEY, and EXPO_PUBLIC_API_URL (http://10.0.2.2:3000 for Android emulator)
+npm install
+npm run typecheck
+npx expo start --android
+```
+
+---
+
+## Testing & Verification Commands
+
+### Web
+```bash
+npm run lint
+npx tsc --noEmit
+npm run build
+```
+
+### Unit Tests (Web + Mobile Shared Logic)
+```bash
+npx tsc --noEmit false --rootDir . --module commonjs --moduleResolution node --target es2022 --esModuleInterop --strict --skipLibCheck --outDir .tmp-all-tests src/lib/auth/__tests__/auth.test.ts src/lib/finance/__tests__/summary.test.ts src/lib/validations/__tests__/transaction.test.ts src/lib/finance/__tests__/mvp-modules.test.ts mobile/__tests__/mobile.test.ts
+node --test .tmp-all-tests/src/lib/auth/__tests__/auth.test.js .tmp-all-tests/src/lib/finance/__tests__/summary.test.js .tmp-all-tests/src/lib/validations/__tests__/transaction.test.js .tmp-all-tests/src/lib/finance/__tests__/mvp-modules.test.js .tmp-all-tests/mobile/__tests__/mobile.test.js
+```
+
+### Android Verification & APK Build
+```bash
+cd mobile
+npx expo-doctor
+npm run typecheck
+npx expo export --platform android --output-dir dist-verify
+```
+
+To build an installable Android APK in the cloud using `mobile/eas.json`:
+```bash
+cd mobile
+npx eas-cli login
+npx eas-cli build -p android --profile preview
+```
+*(Building locally with Gradle instead requires Android Studio / Android SDK + `ANDROID_HOME` configured and `npx expo prebuild --platform android`.)*
+
+---
+
+## Web Deployment (Vercel)
+
+1. Connect the GitHub repository to Vercel (root directory `.`).
+2. Configure environment variables: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `NEXT_PUBLIC_APP_URL`, and `GEMINI_API_KEY`.
+3. Add the production `https://<your-domain>/auth/callback` URL to Supabase Authentication Redirect URLs.
+
+---
+
+## Interview Architecture Highlights
+
+- **Single Source of Truth Across Web & Mobile**: Reused pure TypeScript domain logic, Zod validators, and Supabase RLS rather than duplicating validation rules or maintaining a second backend server.
+- **Defense-in-Depth Auth & RLS**: Middleware session refresh is paired with `React.cache`-scoped Server Component validation, private Storage object-path regexes, and zero trust in client workspace IDs.
+- **Hybrid Mobile + Server Security**: Android talks directly to Supabase for low-latency RLS-protected reads/writes and delegates secret-bearing workloads (`GEMINI_API_KEY`, CSV streaming) to authenticated Next.js Route Handlers via Bearer JWTs.
+- **Android Keystore Session Chunking**: Implemented `ChunkedSecureStoreAdapter` around `expo-secure-store` so encrypted JWT payloads larger than Android Keystore's ~2 KB entry limit persist reliably without reverting to unencrypted storage.

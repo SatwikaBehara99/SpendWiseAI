@@ -13,7 +13,6 @@ export interface AuthenticatedWorkspaceContext {
   profile: ProfileRow | null;
   workspaces: ActiveWorkspace[];
   activeWorkspace: ActiveWorkspace | null;
-  systemCategoryCount: number;
 }
 
 /**
@@ -38,20 +37,15 @@ export const getAuthenticatedWorkspaceContext = cache(
       return null;
     }
 
-    const [{ data: profile }, { data: memberships }, { count: categoryCount }] =
-      await Promise.all([
-        supabase.from("profiles").select("*").eq("id", user.id).maybeSingle(),
-        supabase
-          .from("workspace_members")
-          .select(
-            "role, workspace:workspaces(id, name, type, currency, created_by, created_at, updated_at)"
-          )
-          .eq("user_id", user.id),
-        supabase
-          .from("categories")
-          .select("id", { count: "exact", head: true })
-          .eq("is_system", true),
-      ]);
+    const [{ data: profile }, { data: memberships }] = await Promise.all([
+      supabase.from("profiles").select("*").eq("id", user.id).maybeSingle(),
+      supabase
+        .from("workspace_members")
+        .select(
+          "role, workspace:workspaces(id, name, type, currency, created_by, created_at, updated_at)"
+        )
+        .eq("user_id", user.id),
+    ]);
 
     const workspaces: ActiveWorkspace[] = [];
     for (const membership of memberships ?? []) {
@@ -78,7 +72,6 @@ export const getAuthenticatedWorkspaceContext = cache(
       profile: profile ?? null,
       workspaces,
       activeWorkspace,
-      systemCategoryCount: categoryCount ?? 0,
     };
   }
 );

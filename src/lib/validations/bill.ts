@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { isValidIsoDate, uuidSchema } from "@/lib/validations/transaction";
+import { isValidIsoDate, uuidSchema } from "./transaction";
 
 export const BILL_FREQUENCY_OPTIONS = [
   { value: "weekly", label: "Weekly" },

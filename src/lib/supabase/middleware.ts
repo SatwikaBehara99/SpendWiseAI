@@ -47,6 +47,17 @@ export async function updateSession(request: NextRequest) {
     return supabaseResponse;
   }
 
+  // Router prefetches already carry a session cookie and are re-verified inside
+  // Server Components (`getAuthenticatedWorkspaceContext`); avoid fanning out
+  // duplicate remote `getUser()` HTTPS requests on sidebar link hover/viewport.
+  const isRouterPrefetch =
+    request.headers.get("next-router-prefetch") === "1" ||
+    request.headers.get("purpose") === "prefetch" ||
+    request.headers.get("sec-purpose") === "prefetch";
+  if (isRouterPrefetch) {
+    return supabaseResponse;
+  }
+
   const supabase = createServerClient<Database>(supabaseUrl, supabaseAnonKey, {
     cookies: {
       getAll() {

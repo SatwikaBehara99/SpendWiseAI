@@ -16,8 +16,10 @@ import type {
   AnalyticsRange,
   AnalyticsSummary,
 } from "@/lib/finance/analytics-math";
-import { AnalyticsTrendChart } from "@/components/charts/analytics-trend-chart";
-import { ExpenseCategoryChart } from "@/components/charts/expense-category-chart";
+import {
+  LazyAnalyticsTrendChart,
+  LazyExpenseCategoryChart,
+} from "@/components/charts/lazy-charts";
 import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
 import {
@@ -212,7 +214,7 @@ export function AnalyticsWorkspace({
 
           <div className="grid gap-6 lg:grid-cols-12">
             <div className="lg:col-span-7">
-              <AnalyticsTrendChart
+              <LazyAnalyticsTrendChart
                 data={summary.monthlySeries}
                 hasData={summary.transactionCount > 0}
                 currency={currency}
@@ -220,7 +222,7 @@ export function AnalyticsWorkspace({
             </div>
 
             <div className="lg:col-span-5">
-              <ExpenseCategoryChart
+              <LazyExpenseCategoryChart
                 currentMonthData={summary.categoryBreakdown}
                 allTimeData={summary.categoryBreakdown}
                 currentMonthLabel={
