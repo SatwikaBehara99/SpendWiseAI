@@ -6,6 +6,7 @@ import {
   ACTIVE_WORKSPACE_COOKIE,
   getActiveWorkspaceCookieOptions,
 } from "@/lib/auth/cookies";
+import { isUserEmailVerified } from "@/lib/auth/routes";
 import type { ProfileRow } from "@/types/database";
 import type { ActiveWorkspace } from "@/types/finance";
 import type { User } from "@supabase/supabase-js";
@@ -37,7 +38,7 @@ export const getAuthenticatedWorkspaceContext = cache(
       error: userError,
     } = await supabase.auth.getUser();
 
-    if (userError || !user) {
+    if (userError || !user || !isUserEmailVerified(user)) {
       return null;
     }
 

@@ -26,9 +26,20 @@ export async function GET(request: NextRequest) {
   const code = searchParams.get("code");
   const tokenHash = searchParams.get("token_hash");
   const type = searchParams.get("type") as EmailOtpType | null;
+  const queryError = searchParams.get("error");
+  const queryErrorCode = searchParams.get("error_code");
+  const queryErrorDescription = searchParams.get("error_description");
 
   const defaultNext = type === "recovery" ? "/reset-password" : "/dashboard";
   const next = sanitizeRedirectPath(searchParams.get("next"), defaultNext);
+
+  if (queryError || queryErrorCode || queryErrorDescription) {
+    const mapped = getCallbackErrorCode({
+      code: queryErrorCode ?? queryError ?? undefined,
+      message: queryErrorDescription ?? undefined,
+    });
+    return NextResponse.redirect(`${origin}/login?error=${mapped}`);
+  }
 
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;

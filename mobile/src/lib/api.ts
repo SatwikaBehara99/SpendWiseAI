@@ -51,13 +51,16 @@ export async function requestAiInsights(
   const payload = (await response.json().catch(() => ({}))) as {
     insight?: AiInsightRow;
     error?: string;
+    retryAfterSeconds?: number;
   };
 
   if (!response.ok || !payload.insight) {
-    throw new Error(
+    const message =
       payload.error ??
-        `AI Insights request failed (${response.status}). Check EXPO_PUBLIC_API_URL and GEMINI_API_KEY.`
-    );
+      (response.status === 429 && typeof payload.retryAfterSeconds === "number"
+        ? `Please wait ${payload.retryAfterSeconds}s before generating another AI insight.`
+        : `AI Insights request failed (${response.status}). Please try again.`);
+    throw new Error(message);
   }
 
   return payload.insight;

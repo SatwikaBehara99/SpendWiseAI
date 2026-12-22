@@ -1,5 +1,14 @@
 import { z } from "zod";
-import { DEFAULT_GEMINI_MODEL, getGeminiClient } from "@/lib/gemini/client";
+import {
+  DEFAULT_GEMINI_MODEL,
+  GEMINI_MODEL_CANDIDATES,
+  getGeminiClient,
+} from "@/lib/gemini/client";
+import {
+  classifyGeminiError,
+  GeminiGenerationError,
+  type GeminiErrorCategory,
+} from "@/lib/gemini/errors";
 import {
   buildSpendingInsightsPrompt,
   sanitizePromptLabel,
@@ -7,8 +16,13 @@ import {
 } from "@/lib/gemini/prompt";
 import type { AiInsightRecommendation } from "@/types/database";
 
-export { buildSpendingInsightsPrompt, sanitizePromptLabel };
-export type { SpendingSnapshotForAI };
+export {
+  buildSpendingInsightsPrompt,
+  classifyGeminiError,
+  GeminiGenerationError,
+  sanitizePromptLabel,
+};
+export type { GeminiErrorCategory, SpendingSnapshotForAI };
 
 const insightOutputSchema = z.object({
   summary: z.string().min(10).max(1200),
@@ -40,27 +54,57 @@ export async function generateSpendingInsights(
   const ai = getGeminiClient();
   const prompt = buildSpendingInsightsPrompt(snapshot);
 
-  const response = await ai.models.generateContent({
-    model: DEFAULT_GEMINI_MODEL,
-    contents: prompt,
-    config: {
-      responseMimeType: "application/json",
-    },
-  });
+  let lastError: GeminiGenerationError | null = null;
 
-  const rawText = response.text?.trim() ?? "";
-  const cleaned = rawText
-    .replace(/^```json\s*/i, "")
-    .replace(/^```\s*/i, "")
-    .replace(/```$/i, "")
-    .trim();
+  for (const modelName of GEMINI_MODEL_CANDIDATES) {
+    try {
+      const response = await ai.models.generateContent({
+        model: modelName,
+        contents: prompt,
+        config: {
+          responseMimeType: "application/json",
+        },
+      });
 
-  const json = JSON.parse(cleaned);
-  const parsed = insightOutputSchema.parse(json);
+      const rawText = response.text?.trim() ?? "";
+      const cleaned = rawText
+        .replace(/^```json\s*/i, "")
+        .replace(/^```\s*/i, "")
+        .replace(/```$/i, "")
+        .trim();
 
-  return {
-    summary: parsed.summary,
-    recommendations: parsed.recommendations,
-    model: DEFAULT_GEMINI_MODEL,
-  };
+      if (!cleaned) {
+        throw new GeminiGenerationError({
+          category: "invalid_response",
+          statusCode: 502,
+          message:
+            "Gemini returned an empty response. Please try again shortly.",
+        });
+      }
+
+      const json = JSON.parse(cleaned);
+      const parsed = insightOutputSchema.parse(json);
+
+      return {
+        summary: parsed.summary,
+        recommendations: parsed.recommendations,
+        model: modelName || DEFAULT_GEMINI_MODEL,
+      };
+    } catch (err) {
+      const classified = classifyGeminiError(err);
+      lastError = classified;
+      if (classified.category !== "model") {
+        throw classified;
+      }
+    }
+  }
+
+  throw (
+    lastError ??
+    new GeminiGenerationError({
+      category: "upstream",
+      statusCode: 502,
+      message: "Unable to generate AI spending insights right now.",
+    })
+  );
 }

@@ -12,7 +12,14 @@ import { Link, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { loginSchema } from "@shared/lib/validations/auth";
-import { mapAuthErrorMessage } from "@shared/lib/auth/errors";
+import {
+  extractRateLimitCooldownSeconds,
+  mapAuthErrorMessage,
+} from "@shared/lib/auth/errors";
+import {
+  EMAIL_VERIFICATION_REQUIRED_MESSAGE,
+  isUserEmailVerified,
+} from "@shared/lib/auth/routes";
 import { useAppTheme } from "@/context/ThemeContext";
 import { ANDROID_AUTH_CALLBACK_URL } from "@/lib/auth-redirect";
 import { getSupabaseClient, isSupabaseConfigured } from "@/lib/supabase";
@@ -40,6 +47,15 @@ export default function LoginScreen() {
   const [needsConfirm, setNeedsConfirm] = React.useState(false);
   const [isSubmitting, setIsSubmitting] = React.useState(false);
   const [isResending, setIsResending] = React.useState(false);
+  const [resendCooldown, setResendCooldown] = React.useState(0);
+
+  React.useEffect(() => {
+    if (resendCooldown <= 0) return;
+    const timer = setInterval(() => {
+      setResendCooldown((prev) => (prev > 1 ? prev - 1 : 0));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [resendCooldown]);
 
   async function handleLogin() {
     setErrorMsg(null);
@@ -65,16 +81,26 @@ export default function LoginScreen() {
     setIsSubmitting(true);
     try {
       const supabase = getSupabaseClient();
-      const { error } = await supabase.auth.signInWithPassword({
+      const { data, error } = await supabase.auth.signInWithPassword({
         email: parsed.data.email,
         password: parsed.data.password,
       });
 
       if (error) {
-        if (error.message.toLowerCase().includes("email not confirmed")) {
+        if (
+          error.message.toLowerCase().includes("email not confirmed") ||
+          error.code === "email_not_confirmed"
+        ) {
           setNeedsConfirm(true);
         }
-        setErrorMsg(mapAuthErrorMessage(error.message));
+        setErrorMsg(mapAuthErrorMessage(error.message, error.code));
+        return;
+      }
+
+      if (data.session && !isUserEmailVerified(data.user)) {
+        await supabase.auth.signOut();
+        setNeedsConfirm(true);
+        setErrorMsg(EMAIL_VERIFICATION_REQUIRED_MESSAGE);
         return;
       }
 
@@ -87,6 +113,7 @@ export default function LoginScreen() {
   }
 
   async function handleResendConfirmation() {
+    if (isResending || resendCooldown > 0) return;
     const clean = email.trim().toLowerCase();
     if (!clean.includes("@")) {
       setFieldErrors({ email: "Enter your email address first." });
@@ -102,9 +129,17 @@ export default function LoginScreen() {
         options: { emailRedirectTo: ANDROID_AUTH_CALLBACK_URL },
       });
       if (error) {
-        setErrorMsg(mapAuthErrorMessage(error.message));
+        setErrorMsg(mapAuthErrorMessage(error.message, error.code));
+        const cooldown = extractRateLimitCooldownSeconds(
+          error.message,
+          error.code
+        );
+        if (cooldown) {
+          setResendCooldown(cooldown);
+        }
       } else {
         setInfoMsg(`Verification email resent to ${clean}.`);
+        setResendCooldown(60);
       }
     } finally {
       setIsResending(false);
@@ -202,10 +237,15 @@ export default function LoginScreen() {
             {needsConfirm ? (
               <View style={{ marginTop: 10, gap: 8 }}>
                 <PrimaryButton
-                  label="Resend confirmation email"
+                  label={
+                    resendCooldown > 0
+                      ? `Resend in ${resendCooldown}s`
+                      : "Resend confirmation email"
+                  }
                   variant="outline"
                   onPress={handleResendConfirmation}
                   loading={isResending}
+                  disabled={resendCooldown > 0}
                   icon="mail-outline"
                 />
                 <PrimaryButton

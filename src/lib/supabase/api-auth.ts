@@ -2,6 +2,7 @@ import { createClient as createSupabaseJsClient } from "@supabase/supabase-js";
 import type { NextRequest } from "next/server";
 import { createClient as createServerCookieClient } from "@/lib/supabase/server";
 import { getAuthenticatedWorkspaceContext } from "@/lib/auth/workspace";
+import { isUserEmailVerified } from "@/lib/auth/routes";
 import { uuidSchema } from "@/lib/validations/transaction";
 import type { Database } from "@/types/database";
 import type { ActiveWorkspace } from "@/types/finance";
@@ -50,7 +51,7 @@ export async function resolveApiAuthContext(
       error,
     } = await tokenClient.auth.getUser(bearerToken);
 
-    if (error || !user) {
+    if (error || !user || !isUserEmailVerified(user)) {
       return null;
     }
 

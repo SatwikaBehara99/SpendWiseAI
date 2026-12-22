@@ -9,7 +9,14 @@ import {
 } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
-import { mapAuthErrorMessage } from "@shared/lib/auth/errors";
+import {
+  extractRateLimitCooldownSeconds,
+  mapAuthErrorMessage,
+} from "@shared/lib/auth/errors";
+import {
+  EMAIL_VERIFICATION_REQUIRED_MESSAGE,
+  isUserEmailVerified,
+} from "@shared/lib/auth/routes";
 import { useAuth } from "@/context/AuthContext";
 import { useAppTheme } from "@/context/ThemeContext";
 import { ANDROID_AUTH_CALLBACK_URL } from "@/lib/auth-redirect";
@@ -37,17 +44,27 @@ export default function VerifyEmailScreen() {
   const [showPasswordPrompt, setShowPasswordPrompt] = React.useState(false);
 
   const [isResending, setIsResending] = React.useState(false);
+  const [resendCooldown, setResendCooldown] = React.useState(0);
   const [isChecking, setIsChecking] = React.useState(false);
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
   const [infoMsg, setInfoMsg] = React.useState<string | null>(null);
 
   React.useEffect(() => {
-    if (session?.user?.email_confirmed_at) {
+    if (resendCooldown <= 0) return;
+    const timer = setInterval(() => {
+      setResendCooldown((prev) => (prev > 1 ? prev - 1 : 0));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [resendCooldown]);
+
+  React.useEffect(() => {
+    if (isUserEmailVerified(session?.user)) {
       router.replace("/(tabs)/dashboard");
     }
   }, [session, router]);
 
-  async function handleResendVerification() {
+  async function handleResendVerification(bypassCooldown = false) {
+    if (isResending || (!bypassCooldown && resendCooldown > 0)) return;
     const target = email.trim().toLowerCase();
     if (!target || !target.includes("@")) {
       setErrorMsg("Enter a valid email address first.");
@@ -67,8 +84,16 @@ export default function VerifyEmailScreen() {
         },
       });
       if (error) {
-        setErrorMsg(mapAuthErrorMessage(error.message));
+        setErrorMsg(mapAuthErrorMessage(error.message, error.code));
+        const cooldown = extractRateLimitCooldownSeconds(
+          error.message,
+          error.code
+        );
+        if (cooldown) {
+          setResendCooldown(cooldown);
+        }
       } else {
+        setResendCooldown(60);
         setInfoMsg(
           `Verification link sent to ${target}. Open it on this device to sign in automatically.`
         );
@@ -126,10 +151,15 @@ export default function VerifyEmailScreen() {
             password: passwordCheck,
           });
         if (signInError) {
-          setErrorMsg(mapAuthErrorMessage(signInError.message));
+          setErrorMsg(mapAuthErrorMessage(signInError.message, signInError.code));
           return;
         }
         if (signInData.session) {
+          if (!isUserEmailVerified(signInData.user)) {
+            await supabase.auth.signOut();
+            setErrorMsg(EMAIL_VERIFICATION_REQUIRED_MESSAGE);
+            return;
+          }
           await refreshWorkspaceContext();
           router.replace("/(tabs)/dashboard");
           return;
@@ -182,7 +212,10 @@ export default function VerifyEmailScreen() {
             <InputField
               label="Verification email"
               value={email}
-              onChangeText={setEmail}
+              onChangeText={(next) => {
+                setEmail(next);
+                setResendCooldown(0);
+              }}
               autoCapitalize="none"
               keyboardType="email-address"
               placeholder="name@example.com"
@@ -193,7 +226,7 @@ export default function VerifyEmailScreen() {
                   label="Update & Resend"
                   onPress={() => {
                     setEditingEmail(false);
-                    void handleResendVerification();
+                    void handleResendVerification(true);
                   }}
                 />
               </View>
@@ -244,11 +277,18 @@ export default function VerifyEmailScreen() {
         />
 
         <PrimaryButton
-          label="Resend Verification Email"
+          label={
+            resendCooldown > 0
+              ? `Resend Available in ${resendCooldown}s`
+              : "Resend Verification Email"
+          }
           variant="outline"
           icon="refresh-outline"
           loading={isResending}
-          onPress={handleResendVerification}
+          disabled={resendCooldown > 0}
+          onPress={() => {
+            void handleResendVerification(false);
+          }}
         />
 
         <View style={styles.linksRow}>

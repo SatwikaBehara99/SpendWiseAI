@@ -6,8 +6,15 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { AlertCircle, CheckCircle2, Loader2, LogIn, Mail } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { loginSchema } from "@/lib/validations/auth";
-import { mapAuthErrorMessage } from "@/lib/auth/errors";
-import { sanitizeRedirectPath } from "@/lib/auth/routes";
+import {
+  extractRateLimitCooldownSeconds,
+  mapAuthErrorMessage,
+} from "@/lib/auth/errors";
+import {
+  EMAIL_VERIFICATION_REQUIRED_MESSAGE,
+  isUserEmailVerified,
+  sanitizeRedirectPath,
+} from "@/lib/auth/routes";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -64,17 +71,27 @@ export function LoginForm() {
     setIsSubmitting(true);
     try {
       const supabase = createClient();
-      const { error } = await supabase.auth.signInWithPassword({
+      const { data, error } = await supabase.auth.signInWithPassword({
         email: parsed.data.email,
         password: parsed.data.password,
       });
 
       if (error) {
         const lowerMsg = error.message.toLowerCase();
-        if (lowerMsg.includes("email not confirmed")) {
+        if (
+          lowerMsg.includes("email not confirmed") ||
+          error.code === "email_not_confirmed"
+        ) {
           setNeedsConfirmation(true);
         }
-        setFormError(mapAuthErrorMessage(error.message));
+        setFormError(mapAuthErrorMessage(error.message, error.code));
+        return;
+      }
+
+      if (data.session && !isUserEmailVerified(data.user)) {
+        await supabase.auth.signOut();
+        setNeedsConfirmation(true);
+        setFormError(EMAIL_VERIFICATION_REQUIRED_MESSAGE);
         return;
       }
 
@@ -111,7 +128,8 @@ export function LoginForm() {
         },
       });
       if (error) {
-        setFormError(mapAuthErrorMessage(error.message));
+        setFormError(mapAuthErrorMessage(error.message, error.code));
+        void extractRateLimitCooldownSeconds(error.message, error.code);
       } else {
         setResendStatus(
           `Confirmation link sent to ${trimmedEmail}. Open it in this same browser.`

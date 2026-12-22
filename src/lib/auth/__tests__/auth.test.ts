@@ -11,9 +11,13 @@ import {
   isAuthPath,
   isProtectedPath,
   isSessionBypassPath,
+  isUserEmailVerified,
   sanitizeRedirectPath,
 } from "../routes";
-import { mapAuthErrorMessage } from "../errors";
+import {
+  extractRateLimitCooldownSeconds,
+  mapAuthErrorMessage,
+} from "../errors";
 
 test("loginSchema validates and normalizes email", () => {
   const result = loginSchema.safeParse({
@@ -155,4 +159,57 @@ test("forgotPasswordSchema and resetPasswordSchema validate password recovery in
     confirmPassword: "Password1",
   });
   assert.equal(resetOk.success, true);
+});
+
+test("rate-limit helpers distinguish email-send cap, exact cooldown seconds, and general limits", () => {
+  assert.match(
+    mapAuthErrorMessage(
+      "Email rate limit exceeded",
+      "over_email_send_rate_limit"
+    ),
+    /wait up to an hour/i
+  );
+  assert.equal(
+    extractRateLimitCooldownSeconds(
+      "Email rate limit exceeded",
+      "over_email_send_rate_limit"
+    ),
+    null
+  );
+
+  assert.equal(
+    mapAuthErrorMessage(
+      "For security purposes, you can only request this after 45 seconds."
+    ),
+    "Please wait 45 seconds before requesting another verification email."
+  );
+  assert.equal(
+    extractRateLimitCooldownSeconds(
+      "For security purposes, you can only request this after 45 seconds."
+    ),
+    45
+  );
+
+  assert.match(
+    mapAuthErrorMessage("Too many requests", "over_request_rate_limit"),
+    /Too many attempts/i
+  );
+  assert.equal(
+    extractRateLimitCooldownSeconds(
+      "Too many requests",
+      "over_request_rate_limit"
+    ),
+    60
+  );
+});
+
+test("isUserEmailVerified requires email_confirmed_at to be populated", () => {
+  assert.equal(isUserEmailVerified(null), false);
+  assert.equal(isUserEmailVerified(undefined), false);
+  assert.equal(isUserEmailVerified({ email_confirmed_at: null }), false);
+  assert.equal(isUserEmailVerified({ email_confirmed_at: "" }), false);
+  assert.equal(
+    isUserEmailVerified({ email_confirmed_at: "2026-12-22T06:00:00Z" }),
+    true
+  );
 });

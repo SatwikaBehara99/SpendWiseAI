@@ -5,6 +5,7 @@ import {
   isAuthPath,
   isProtectedPath,
   isSessionBypassPath,
+  isUserEmailVerified,
   sanitizeRedirectPath,
 } from "@/lib/auth/routes";
 import type { Database } from "@/types/database";
@@ -80,8 +81,9 @@ export async function updateSession(request: NextRequest) {
   const {
     data: { user },
   } = await supabase.auth.getUser();
+  const verifiedUser = user && isUserEmailVerified(user) ? user : null;
 
-  if (!user && isProtectedPath(pathname)) {
+  if (!verifiedUser && isProtectedPath(pathname)) {
     const loginUrl = request.nextUrl.clone();
     loginUrl.pathname = "/login";
     loginUrl.search = "";
@@ -90,7 +92,7 @@ export async function updateSession(request: NextRequest) {
     return redirectWithCookies(loginUrl, supabaseResponse);
   }
 
-  if (user && isAuthPath(pathname)) {
+  if (verifiedUser && isAuthPath(pathname)) {
     const nextParam = request.nextUrl.searchParams.get("next");
     const destination = sanitizeRedirectPath(nextParam, "/dashboard");
     const redirectUrl = new URL(destination, request.url);

@@ -7,15 +7,22 @@ import { AuthProvider, useAuth } from "@/context/AuthContext";
 
 function RootNavigator() {
   const { theme } = useAppTheme();
-  const { isLoading, session, recoveryRedirect, clearRecoveryRedirect } =
-    useAuth();
+  const {
+    isLoading,
+    isEmailVerified,
+    session,
+    recoveryRedirect,
+    clearRecoveryRedirect,
+  } = useAuth();
   const segments = useSegments();
   const router = useRouter();
 
   React.useEffect(() => {
     if (isLoading) return;
 
-    if (recoveryRedirect && session) {
+    const hasVerifiedSession = Boolean(session && isEmailVerified);
+
+    if (recoveryRedirect && hasVerifiedSession) {
       clearRecoveryRedirect();
       router.replace("/(auth)/reset-password");
       return;
@@ -25,13 +32,18 @@ function RootNavigator() {
     const inAuthGroup = segmentList[0] === "(auth)";
     const inAuthCallback = segmentList[0] === "auth";
     const currentLeaf = segmentList[1];
-    if (!session && !inAuthGroup && !inAuthCallback) {
+    if (!hasVerifiedSession && !inAuthGroup && !inAuthCallback) {
       router.replace("/(auth)/login");
-    } else if (session && inAuthGroup && currentLeaf !== "reset-password") {
+    } else if (
+      hasVerifiedSession &&
+      inAuthGroup &&
+      currentLeaf !== "reset-password"
+    ) {
       router.replace("/(tabs)/dashboard");
     }
   }, [
     isLoading,
+    isEmailVerified,
     session,
     segments,
     recoveryRedirect,

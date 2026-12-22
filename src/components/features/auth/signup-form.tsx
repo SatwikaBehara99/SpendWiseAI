@@ -12,7 +12,14 @@ import {
 } from "lucide-react";
 import { createClient } from "@/lib/supabase/client";
 import { signUpSchema } from "@/lib/validations/auth";
-import { mapAuthErrorMessage } from "@/lib/auth/errors";
+import {
+  extractRateLimitCooldownSeconds,
+  mapAuthErrorMessage,
+} from "@/lib/auth/errors";
+import {
+  EMAIL_VERIFICATION_REQUIRED_MESSAGE,
+  isUserEmailVerified,
+} from "@/lib/auth/routes";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -48,10 +55,21 @@ export function SignUpForm() {
   );
   const [resendNotice, setResendNotice] = React.useState<string | null>(null);
   const [isResending, setIsResending] = React.useState(false);
+  const [resendCooldown, setResendCooldown] = React.useState(0);
   const [successRedirecting, setSuccessRedirecting] = React.useState(false);
+  const submitLockRef = React.useRef(false);
+
+  React.useEffect(() => {
+    if (resendCooldown <= 0) return;
+    const timer = setInterval(() => {
+      setResendCooldown((prev) => (prev > 1 ? prev - 1 : 0));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [resendCooldown]);
 
   async function handleSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (submitLockRef.current || isSubmitting) return;
     setFormError(null);
     setFieldErrors({});
 
@@ -73,6 +91,7 @@ export function SignUpForm() {
       return;
     }
 
+    submitLockRef.current = true;
     setIsSubmitting(true);
     try {
       const supabase = createClient();
@@ -90,11 +109,17 @@ export function SignUpForm() {
       });
 
       if (error) {
-        setFormError(mapAuthErrorMessage(error.message));
+        setFormError(mapAuthErrorMessage(error.message, error.code));
         return;
       }
 
       if (data.session) {
+        if (!isUserEmailVerified(data.user)) {
+          await supabase.auth.signOut();
+          setConfirmationEmail(parsed.data.email);
+          setFormError(EMAIL_VERIFICATION_REQUIRED_MESSAGE);
+          return;
+        }
         setSuccessRedirecting(true);
         router.push("/dashboard");
         router.refresh();
@@ -110,17 +135,19 @@ export function SignUpForm() {
       }
 
       setConfirmationEmail(parsed.data.email);
+      setResendCooldown(60);
     } catch {
       setFormError(
         "Unable to complete registration right now. Please try again."
       );
     } finally {
+      submitLockRef.current = false;
       setIsSubmitting(false);
     }
   }
 
   async function handleResend() {
-    if (!confirmationEmail) return;
+    if (!confirmationEmail || isResending || resendCooldown > 0) return;
     setResendNotice(null);
     setFormError(null);
     setIsResending(true);
@@ -134,9 +161,17 @@ export function SignUpForm() {
         },
       });
       if (error) {
-        setFormError(mapAuthErrorMessage(error.message));
+        setFormError(mapAuthErrorMessage(error.message, error.code));
+        const cooldown = extractRateLimitCooldownSeconds(
+          error.message,
+          error.code
+        );
+        if (cooldown) {
+          setResendCooldown(cooldown);
+        }
       } else {
         setResendNotice("Verification email resent. Please check your inbox.");
+        setResendCooldown(60);
       }
     } catch {
       setFormError("Unable to resend verification email right now.");
@@ -178,11 +213,15 @@ export function SignUpForm() {
             <Button
               type="button"
               variant="secondary"
-              disabled={isResending}
+              disabled={isResending || resendCooldown > 0}
               onClick={handleResend}
               className="h-10 w-full cursor-pointer"
             >
-              {isResending ? "Sending..." : "Resend verification email"}
+              {isResending
+                ? "Sending..."
+                : resendCooldown > 0
+                  ? `Resend available in ${resendCooldown}s`
+                  : "Resend verification email"}
             </Button>
             <Button
               type="button"
@@ -191,6 +230,7 @@ export function SignUpForm() {
                 setConfirmationEmail(null);
                 setResendNotice(null);
                 setFormError(null);
+                setResendCooldown(0);
               }}
               className="h-10 w-full cursor-pointer"
             >
