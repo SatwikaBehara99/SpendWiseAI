@@ -205,6 +205,13 @@ Local standalone APK verification (requires no Android SDK installation):
 node scripts/verify-apk.mjs path/to/SpendWiseAI.apk
 ```
 
+### Mobile Dependency Security Posture
+After applying compatible non-breaking updates and targeted overrides, `npm audit` in `mobile/` currently reports **21 remaining advisories** (**18 High**, **3 Moderate**, **0 Critical**) across five transitive dependency areas:
+- **Build-time / CLI tooling (not bundled into the compiled Android APK):** `tar` (via `@expo/cli`), `image-size` (via Metro local asset bundling), and `plist` (via iOS `@expo/config-plugins` / `xcode`).
+- **Runtime-bundled transitive dependencies:** `decode-uri-component` (via `expo-router` / `query-string`) and `css-what` (via `react-native-svg` / `css-select`).
+
+Compatibility constraints with **Expo SDK 54** (including pure-ESM upstream patches, Node.js engine requirements, and major API changes) prevent safely applying certain upstream fixes without risking breakages in the supported dependency stack. These residual risks have been reviewed and documented—they have **not** been eliminated—and dependency updates will be reassessed during a future Expo SDK upgrade.
+
 ---
 
 ## Portfolio Screenshots & Demo Video Guide
