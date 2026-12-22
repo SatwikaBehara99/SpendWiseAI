@@ -5,6 +5,7 @@ import type { Session, User } from "@supabase/supabase-js";
 import type { EmailOtpType } from "@supabase/supabase-js";
 import type { ProfileRow } from "@shared/types/database";
 import type { ActiveWorkspace } from "@shared/types/finance";
+import { isUserEmailVerified } from "@shared/lib/auth/routes";
 import { resolveWorkspaceCurrency } from "@/lib/currency";
 import { parseAuthDeepLink } from "@/lib/auth-redirect";
 import { getSupabaseClient, isSupabaseConfigured } from "@/lib/supabase";
@@ -14,6 +15,7 @@ const ACTIVE_WORKSPACE_KEY = "spendwise_mobile_workspace_id";
 interface AuthContextValue {
   configured: boolean;
   isLoading: boolean;
+  isEmailVerified: boolean;
   session: Session | null;
   user: User | null;
   profile: ProfileRow | null;
@@ -49,7 +51,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const loadWorkspaceData = React.useCallback(
     async (nextSession: Session | null) => {
-      if (!configured || !nextSession?.user) {
+      if (!configured || !nextSession?.user || !isUserEmailVerified(nextSession.user)) {
         setProfile(null);
         setWorkspaces([]);
         setActiveWorkspaceId(null);
@@ -264,10 +266,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     profile?.default_currency
   );
 
+  const isEmailVerified = isUserEmailVerified(session?.user);
+
   const value = React.useMemo<AuthContextValue>(
     () => ({
       configured,
       isLoading,
+      isEmailVerified,
       session,
       user: session?.user ?? null,
       profile,
@@ -286,6 +291,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     [
       configured,
       isLoading,
+      isEmailVerified,
       session,
       profile,
       workspaces,

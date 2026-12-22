@@ -11,6 +11,7 @@ import {
 import { useFocusEffect } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import type { BudgetItemProgress } from "@shared/lib/finance/budgets-math";
+import { getLocalMonthKey } from "@shared/lib/finance/summary";
 import { useAuth } from "@/context/AuthContext";
 import { useAppTheme } from "@/context/ThemeContext";
 import { formatCurrency } from "@/lib/currency";
@@ -32,7 +33,7 @@ import {
 } from "@/components/ui";
 
 function currentMonthPrefix(): string {
-  return new Date().toISOString().slice(0, 7);
+  return getLocalMonthKey();
 }
 
 export default function BudgetsScreen() {
@@ -261,6 +262,11 @@ export default function BudgetsScreen() {
 
       {errorMsg ? <StatusBanner kind="error" message={errorMsg} /> : null}
       {statusMsg ? <StatusBanner kind="success" message={statusMsg} /> : null}
+
+      <StatusBanner
+        kind="info"
+        message="Budgets set monthly spending limits only and never add or deduct from your Total Balance or Monthly Savings."
+      />
 
       {loading ? (
         <View style={{ gap: 10 }}>

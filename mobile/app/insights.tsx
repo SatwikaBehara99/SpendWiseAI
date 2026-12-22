@@ -8,6 +8,7 @@ import {
   View,
 } from "react-native";
 import { useFocusEffect } from "expo-router";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { AiInsightRow } from "@shared/types/database";
 import { useAuth } from "@/context/AuthContext";
 import { useAppTheme } from "@/context/ThemeContext";
@@ -30,6 +31,7 @@ import {
 export default function InsightsScreen() {
   const { theme } = useAppTheme();
   const { activeWorkspace, user, currency } = useAuth();
+  const insets = useSafeAreaInsets();
 
   const [periodDays, setPeriodDays] = React.useState<30 | 60 | 90>(30);
   const [insights, setInsights] = React.useState<AiInsightRow[]>([]);
@@ -98,7 +100,10 @@ export default function InsightsScreen() {
   return (
     <ScrollView
       style={{ flex: 1, backgroundColor: theme.background }}
-      contentContainerStyle={styles.scroll}
+      contentContainerStyle={[
+        styles.scroll,
+        { paddingBottom: 24 + insets.bottom },
+      ]}
       refreshControl={
         <RefreshControl
           refreshing={loading}

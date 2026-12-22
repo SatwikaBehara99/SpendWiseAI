@@ -13,6 +13,15 @@ export const AUTH_ROUTES = ["/login", "/signup", "/forgot-password"] as const;
 
 export const SESSION_BYPASS_PREFIXES = ["/auth/callback", "/api/health"] as const;
 
+export const EMAIL_VERIFICATION_REQUIRED_MESSAGE =
+  "Please confirm your email address using the verification link sent to your inbox before signing in.";
+
+export function isUserEmailVerified(
+  user: { email_confirmed_at?: string | null } | null | undefined
+): boolean {
+  return Boolean(user?.email_confirmed_at);
+}
+
 export function isProtectedPath(pathname: string): boolean {
   return PROTECTED_ROUTE_PREFIXES.some(
     (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`)

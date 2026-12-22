@@ -29,6 +29,7 @@ export interface BudgetRowInput {
 export interface BudgetExpenseTxInput {
   category_id: string | null;
   amount: number | string;
+  type?: "income" | "expense";
 }
 
 export function getMonthDateBounds(monthPrefix: string): {
@@ -58,6 +59,7 @@ export function computeBudgetProgressList(
   const spentByCategory = new Map<string, number>();
 
   for (const tx of expenseTransactions) {
+    if (tx.type && tx.type !== "expense") continue;
     const amt = parseAmount(tx.amount);
     if (amt <= 0) continue;
     totalMonthlySpent += amt;

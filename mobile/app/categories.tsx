@@ -9,6 +9,7 @@ import {
   View,
 } from "react-native";
 import { useFocusEffect } from "expo-router";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { CATEGORY_COLOR_PRESETS } from "@shared/lib/validations/category-budget";
 import { useAuth } from "@/context/AuthContext";
@@ -31,6 +32,7 @@ import {
 export default function CategoriesScreen() {
   const { theme } = useAppTheme();
   const { activeWorkspace, user } = useAuth();
+  const insets = useSafeAreaInsets();
 
   const [categories, setCategories] = React.useState<MobileCategoryOption[]>(
     []
@@ -122,7 +124,10 @@ export default function CategoriesScreen() {
   return (
     <ScrollView
       style={{ flex: 1, backgroundColor: theme.background }}
-      contentContainerStyle={styles.scroll}
+      contentContainerStyle={[
+        styles.scroll,
+        { paddingBottom: 24 + insets.bottom },
+      ]}
       refreshControl={
         <RefreshControl
           refreshing={loading}

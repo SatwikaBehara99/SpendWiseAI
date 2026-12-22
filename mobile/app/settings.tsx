@@ -8,6 +8,7 @@ import {
   View,
 } from "react-native";
 import { useFocusEffect } from "expo-router";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import {
   createWorkspaceSchema,
   CURRENCY_OPTIONS,
@@ -33,6 +34,7 @@ import {
 
 export default function SettingsScreen() {
   const { theme, mode, setMode } = useAppTheme();
+  const insets = useSafeAreaInsets();
   const {
     user,
     profile,
@@ -251,7 +253,10 @@ export default function SettingsScreen() {
   return (
     <ScrollView
       style={{ flex: 1, backgroundColor: theme.background }}
-      contentContainerStyle={styles.scroll}
+      contentContainerStyle={[
+        styles.scroll,
+        { paddingBottom: 24 + insets.bottom },
+      ]}
     >
       {errorMsg ? <StatusBanner kind="error" message={errorMsg} /> : null}
       {statusMsg ? <StatusBanner kind="success" message={statusMsg} /> : null}

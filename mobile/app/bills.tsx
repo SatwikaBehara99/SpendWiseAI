@@ -9,7 +9,9 @@ import {
   View,
 } from "react-native";
 import { useFocusEffect } from "expo-router";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { BillListItem } from "@shared/lib/finance/bills-math";
+import { getLocalIsoDate } from "@shared/lib/finance/summary";
 import { BILL_FREQUENCY_OPTIONS } from "@shared/lib/validations/bill";
 import { useAuth } from "@/context/AuthContext";
 import { useAppTheme } from "@/context/ThemeContext";
@@ -35,6 +37,7 @@ import {
 export default function BillsScreen() {
   const { theme } = useAppTheme();
   const { activeWorkspace, user, currency } = useAuth();
+  const insets = useSafeAreaInsets();
 
   const [items, setItems] = React.useState<BillListItem[]>([]);
   const [monthlyEstimate, setMonthlyEstimate] = React.useState(0);
@@ -42,9 +45,7 @@ export default function BillsScreen() {
 
   const [name, setName] = React.useState("");
   const [amount, setAmount] = React.useState("");
-  const [nextDueDate, setNextDueDate] = React.useState(
-    new Date().toISOString().slice(0, 10)
-  );
+  const [nextDueDate, setNextDueDate] = React.useState(getLocalIsoDate());
   const [kind, setKind] = React.useState<"bill" | "subscription">("bill");
   const [frequency, setFrequency] =
     React.useState<(typeof BILL_FREQUENCY_OPTIONS)[number]["value"]>("monthly");
@@ -201,7 +202,10 @@ export default function BillsScreen() {
   return (
     <ScrollView
       style={{ flex: 1, backgroundColor: theme.background }}
-      contentContainerStyle={styles.scroll}
+      contentContainerStyle={[
+        styles.scroll,
+        { paddingBottom: 24 + insets.bottom },
+      ]}
       refreshControl={
         <RefreshControl
           refreshing={loading}

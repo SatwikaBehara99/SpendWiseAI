@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { resolveWorkspaceCurrency } from "@/lib/utils";
 import { getAuthenticatedWorkspaceContext } from "@/lib/auth/workspace";
 import { getWorkspaceAnalyticsData } from "@/lib/finance/analytics";
+import { isValidIsoDate } from "@/lib/validations/transaction";
 import { AnalyticsWorkspace } from "@/components/features/analytics/analytics-workspace";
 
 export const metadata: Metadata = {
@@ -28,7 +29,7 @@ function AnalyticsSkeleton() {
 async function AnalyticsContent({
   searchParams,
 }: {
-  searchParams: Promise<{ range?: string }>;
+  searchParams: Promise<{ range?: string; from?: string; to?: string }>;
 }) {
   const [context, resolvedParams] = await Promise.all([
     getAuthenticatedWorkspaceContext(),
@@ -38,9 +39,19 @@ async function AnalyticsContent({
   if (!context) redirect("/login");
   if (!context.activeWorkspace) redirect("/settings");
 
+  const validFrom =
+    resolvedParams.from && isValidIsoDate(resolvedParams.from)
+      ? resolvedParams.from
+      : null;
+  const validTo =
+    resolvedParams.to && isValidIsoDate(resolvedParams.to)
+      ? resolvedParams.to
+      : null;
+
   const analyticsData = await getWorkspaceAnalyticsData(
     context.activeWorkspace.id,
-    resolvedParams.range
+    resolvedParams.range,
+    validFrom || validTo ? { from: validFrom, to: validTo } : undefined
   );
 
   const currency = resolveWorkspaceCurrency(
@@ -61,7 +72,7 @@ async function AnalyticsContent({
 export default function AnalyticsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ range?: string }>;
+  searchParams: Promise<{ range?: string; from?: string; to?: string }>;
 }) {
   return (
     <Suspense fallback={<AnalyticsSkeleton />}>

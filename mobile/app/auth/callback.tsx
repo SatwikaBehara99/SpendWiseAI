@@ -9,6 +9,7 @@ export default function AuthCallbackScreen() {
   const { theme } = useAppTheme();
   const {
     session,
+    isEmailVerified,
     isProcessingCallback,
     authCallbackError,
     recoveryRedirect,
@@ -20,7 +21,7 @@ export default function AuthCallbackScreen() {
     return <Redirect href="/(auth)/reset-password" />;
   }
 
-  if (session && !isProcessingCallback) {
+  if (session && isEmailVerified && !isProcessingCallback) {
     return <Redirect href="/(tabs)/dashboard" />;
   }
 

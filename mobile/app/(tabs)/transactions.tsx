@@ -1,9 +1,9 @@
 import React from "react";
 import {
   Alert,
-  FlatList,
   Pressable,
   RefreshControl,
+  SectionList,
   StyleSheet,
   Text,
   TextInput,
@@ -12,6 +12,13 @@ import {
 import * as WebBrowser from "expo-web-browser";
 import { useFocusEffect, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
+import {
+  getLocalIsoDate,
+  getLocalMonthKey,
+  groupTransactionsByDay,
+} from "@shared/lib/finance/summary";
+import { getMonthDateBounds } from "@shared/lib/finance/budgets-math";
+import { isValidIsoDate } from "@shared/lib/validations/transaction";
 import { useAuth } from "@/context/AuthContext";
 import { useAppTheme } from "@/context/ThemeContext";
 import { formatCurrency, formatShortDate } from "@/lib/currency";
@@ -30,6 +37,25 @@ import {
   StatusBanner,
 } from "@/components/ui";
 
+type DatePeriodMode = "all" | "month" | "day";
+
+function shiftMonthKey(monthKey: string, delta: number): string {
+  const [y, m] = monthKey.split("-").map(Number);
+  const d = new Date(Date.UTC(y, m - 1 + delta, 1));
+  return d.toISOString().slice(0, 7);
+}
+
+function shiftIsoDay(isoDay: string, delta: number): string {
+  const [y, m, day] = isoDay.split("-").map(Number);
+  const d = new Date(Date.UTC(y, m - 1, day + delta));
+  return d.toISOString().slice(0, 10);
+}
+
+function getMonthEndIso(monthKey: string): string {
+  const { nextMonthDate } = getMonthDateBounds(monthKey);
+  return shiftIsoDay(nextMonthDate, -1);
+}
+
 export default function TransactionsScreen() {
   const { theme } = useAppTheme();
   const { activeWorkspace, user, currency } = useAuth();
@@ -44,9 +70,35 @@ export default function TransactionsScreen() {
   const [typeFilter, setTypeFilter] = React.useState<
     "all" | "income" | "expense"
   >("all");
+
+  const [dateMode, setDateMode] = React.useState<DatePeriodMode>("all");
+  const [selectedMonth, setSelectedMonth] = React.useState(() =>
+    getLocalMonthKey()
+  );
+  const [selectedDate, setSelectedDate] = React.useState(() =>
+    getLocalIsoDate()
+  );
+  const [dateInput, setDateInput] = React.useState(() => getLocalIsoDate());
+
   const [loading, setLoading] = React.useState(true);
   const [loadingMore, setLoadingMore] = React.useState(false);
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
+
+  const dateBounds = React.useMemo<{ from?: string; to?: string }>(() => {
+    if (dateMode === "month") {
+      return {
+        from: `${selectedMonth}-01`,
+        to: getMonthEndIso(selectedMonth),
+      };
+    }
+    if (dateMode === "day" && isValidIsoDate(selectedDate)) {
+      return {
+        from: selectedDate,
+        to: selectedDate,
+      };
+    }
+    return {};
+  }, [dateMode, selectedMonth, selectedDate]);
 
   const loadPage = React.useCallback(
     async (targetPage: number, append: boolean) => {
@@ -64,6 +116,8 @@ export default function TransactionsScreen() {
           page: targetPage,
           q: appliedSearch,
           type: typeFilter,
+          from: dateBounds.from,
+          to: dateBounds.to,
         });
         setItems((prev) => (append ? [...prev, ...res.items] : res.items));
         setTotalCount(res.totalCount);
@@ -78,7 +132,13 @@ export default function TransactionsScreen() {
         setLoadingMore(false);
       }
     },
-    [activeWorkspace, appliedSearch, typeFilter]
+    [
+      activeWorkspace,
+      appliedSearch,
+      typeFilter,
+      dateBounds.from,
+      dateBounds.to,
+    ]
   );
 
   useFocusEffect(
@@ -86,6 +146,28 @@ export default function TransactionsScreen() {
       void loadPage(1, false);
     }, [loadPage])
   );
+
+  const dailySections = React.useMemo(() => {
+    return groupTransactionsByDay(items).map((group) => ({
+      title: group.date,
+      income: group.income,
+      expenses: group.expenses,
+      data: group.items,
+    }));
+  }, [items]);
+
+  function applyExactDateInput(raw: string) {
+    const trimmed = raw.trim();
+    if (isValidIsoDate(trimmed)) {
+      setSelectedDate(trimmed);
+      setDateInput(trimmed);
+      setDateMode("day");
+    } else if (trimmed.length === 0) {
+      setDateMode("all");
+    } else {
+      setErrorMsg("Enter a valid date in YYYY-MM-DD format (e.g. 2026-12-15).");
+    }
+  }
 
   function canModify(tx: MobileTransactionItem): boolean {
     if (!activeWorkspace || !user) return false;
@@ -237,9 +319,193 @@ export default function TransactionsScreen() {
             );
           })}
           <Text style={[styles.countLabel, { color: theme.textMuted }]}>
-            {totalCount} total
+            {totalCount} matching
           </Text>
         </View>
+
+        <View style={styles.dateModeRow}>
+          {(
+            [
+              { id: "all", label: "All Dates" },
+              { id: "month", label: "By Month" },
+              { id: "day", label: "Exact Date" },
+            ] as const
+          ).map((mode) => {
+            const active = dateMode === mode.id;
+            return (
+              <Pressable
+                key={mode.id}
+                onPress={() => {
+                  setErrorMsg(null);
+                  setDateMode(mode.id);
+                }}
+                style={[
+                  styles.dateModePill,
+                  {
+                    backgroundColor: active
+                      ? theme.primarySoft
+                      : theme.surfaceMuted,
+                    borderColor: active ? theme.primary : theme.border,
+                  },
+                ]}
+              >
+                <Text
+                  style={{
+                    fontSize: 11,
+                    fontWeight: "600",
+                    color: active ? theme.primary : theme.textMuted,
+                  }}
+                >
+                  {mode.label}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+
+        {dateMode === "month" ? (
+          <View style={styles.periodSelectorRow}>
+            <Pressable
+              onPress={() =>
+                setSelectedMonth((prev) => shiftMonthKey(prev, -1))
+              }
+              hitSlop={8}
+              style={[
+                styles.stepBtn,
+                {
+                  backgroundColor: theme.surfaceMuted,
+                  borderColor: theme.border,
+                },
+              ]}
+              accessibilityLabel="Previous month"
+            >
+              <Ionicons name="chevron-back" size={16} color={theme.text} />
+            </Pressable>
+            <Text style={[styles.periodLabel, { color: theme.text }]}>
+              {selectedMonth}
+            </Text>
+            <Pressable
+              onPress={() =>
+                setSelectedMonth((prev) => shiftMonthKey(prev, 1))
+              }
+              hitSlop={8}
+              style={[
+                styles.stepBtn,
+                {
+                  backgroundColor: theme.surfaceMuted,
+                  borderColor: theme.border,
+                },
+              ]}
+              accessibilityLabel="Next month"
+            >
+              <Ionicons name="chevron-forward" size={16} color={theme.text} />
+            </Pressable>
+            <Pressable
+              onPress={() => setSelectedMonth(getLocalMonthKey())}
+              style={[
+                styles.quickChip,
+                {
+                  backgroundColor: theme.surfaceMuted,
+                  borderColor: theme.border,
+                },
+              ]}
+            >
+              <Text style={{ fontSize: 11, fontWeight: "600", color: theme.text }}>
+                This Month
+              </Text>
+            </Pressable>
+          </View>
+        ) : null}
+
+        {dateMode === "day" ? (
+          <View style={styles.periodSelectorRow}>
+            <Pressable
+              onPress={() => {
+                const prevDay = shiftIsoDay(selectedDate, -1);
+                setSelectedDate(prevDay);
+                setDateInput(prevDay);
+              }}
+              hitSlop={8}
+              style={[
+                styles.stepBtn,
+                {
+                  backgroundColor: theme.surfaceMuted,
+                  borderColor: theme.border,
+                },
+              ]}
+              accessibilityLabel="Previous date"
+            >
+              <Ionicons name="chevron-back" size={16} color={theme.text} />
+            </Pressable>
+            <TextInput
+              value={dateInput}
+              onChangeText={setDateInput}
+              onSubmitEditing={() => applyExactDateInput(dateInput)}
+              placeholder="YYYY-MM-DD"
+              placeholderTextColor={theme.textMuted}
+              style={[
+                styles.dateTextInput,
+                {
+                  backgroundColor: theme.surfaceMuted,
+                  borderColor: theme.border,
+                  color: theme.text,
+                },
+              ]}
+            />
+            <Pressable
+              onPress={() => {
+                const nextDay = shiftIsoDay(selectedDate, 1);
+                setSelectedDate(nextDay);
+                setDateInput(nextDay);
+              }}
+              hitSlop={8}
+              style={[
+                styles.stepBtn,
+                {
+                  backgroundColor: theme.surfaceMuted,
+                  borderColor: theme.border,
+                },
+              ]}
+              accessibilityLabel="Next date"
+            >
+              <Ionicons name="chevron-forward" size={16} color={theme.text} />
+            </Pressable>
+            <Pressable
+              onPress={() => applyExactDateInput(dateInput)}
+              style={[
+                styles.quickChip,
+                {
+                  backgroundColor: theme.primarySoft,
+                  borderColor: theme.primary,
+                },
+              ]}
+            >
+              <Text
+                style={{ fontSize: 11, fontWeight: "700", color: theme.primary }}
+              >
+                Go
+              </Text>
+            </Pressable>
+            <Pressable
+              onPress={() => {
+                const yesterday = shiftIsoDay(getLocalIsoDate(), -1);
+                setSelectedDate(yesterday);
+                setDateInput(yesterday);
+              }}
+              style={[
+                styles.quickChip,
+                {
+                  backgroundColor: theme.surfaceMuted,
+                  borderColor: theme.border,
+                },
+              ]}
+            >
+              <Text style={{ fontSize: 11, fontWeight: "600", color: theme.text }}>
+                Yesterday
+              </Text>
+            </Pressable>
+          </View>
+        ) : null}
       </View>
 
       {errorMsg ? (
@@ -256,9 +522,10 @@ export default function TransactionsScreen() {
           <SkeletonBlock height={78} />
         </View>
       ) : (
-        <FlatList
-          data={items}
+        <SectionList
+          sections={dailySections}
           keyExtractor={(item) => item.id}
+          stickySectionHeadersEnabled={false}
           contentContainerStyle={styles.listContent}
           refreshControl={
             <RefreshControl
@@ -271,13 +538,58 @@ export default function TransactionsScreen() {
             <EmptyState
               icon="receipt-outline"
               title="No matching transactions"
-              description="Record an income or expense entry or clear your current search filter."
-              actionLabel={
-                activeWorkspace?.role !== "viewer" ? "Add Transaction" : undefined
+              description={
+                dateMode === "all"
+                  ? "Record an income or expense entry or clear your current search filter."
+                  : "No transactions found for the selected date filter. Step to another date/month or tap All Dates."
               }
-              onAction={() => router.push("/transaction-form")}
+              actionLabel={
+                dateMode !== "all"
+                  ? "Show All Dates"
+                  : activeWorkspace?.role !== "viewer"
+                    ? "Add Transaction"
+                    : undefined
+              }
+              onAction={() => {
+                if (dateMode !== "all") {
+                  setDateMode("all");
+                } else {
+                  router.push("/transaction-form");
+                }
+              }}
             />
           }
+          renderSectionHeader={({ section }) => (
+            <View style={styles.dayHeader}>
+              <Text style={[styles.dayHeaderDate, { color: theme.text }]}>
+                {formatShortDate(section.title)}
+              </Text>
+              <View style={styles.dayTotalsRow}>
+                {section.income > 0 ? (
+                  <Text
+                    style={{
+                      fontSize: 12,
+                      fontWeight: "600",
+                      color: theme.income,
+                    }}
+                  >
+                    +{formatCurrency(section.income, currency)}
+                  </Text>
+                ) : null}
+                {section.expenses > 0 ? (
+                  <Text
+                    style={{
+                      fontSize: 12,
+                      fontWeight: "600",
+                      color: theme.expense,
+                    }}
+                  >
+                    -{formatCurrency(section.expenses, currency)}
+                  </Text>
+                ) : null}
+              </View>
+            </View>
+          )}
           renderItem={({ item }) => (
             <Card style={styles.txCard}>
               <View style={styles.txTop}>
@@ -288,7 +600,13 @@ export default function TransactionsScreen() {
                   >
                     {item.title}
                   </Text>
-                  <Text style={{ color: theme.textMuted, fontSize: 12, marginTop: 2 }}>
+                  <Text
+                    style={{
+                      color: theme.textMuted,
+                      fontSize: 12,
+                      marginTop: 2,
+                    }}
+                  >
                     {item.category?.name ?? "Uncategorized"} ·{" "}
                     {formatShortDate(item.transaction_date)}
                     {item.payment_method ? ` · ${item.payment_method}` : ""}
@@ -441,10 +759,68 @@ const styles = StyleSheet.create({
     marginLeft: "auto",
     fontSize: 12,
   },
+  dateModeRow: {
+    flexDirection: "row",
+    gap: 8,
+  },
+  dateModePill: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 8,
+    borderWidth: 1,
+  },
+  periodSelectorRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  stepBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 8,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  periodLabel: {
+    fontSize: 14,
+    fontWeight: "700",
+    minWidth: 72,
+    textAlign: "center",
+  },
+  dateTextInput: {
+    flex: 1,
+    height: 34,
+    borderRadius: 8,
+    borderWidth: 1,
+    paddingHorizontal: 10,
+    fontSize: 13,
+  },
+  quickChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: 8,
+    borderWidth: 1,
+  },
   listContent: {
     padding: 16,
     gap: 10,
-    paddingBottom: 28,
+    paddingBottom: 24,
+  },
+  dayHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingTop: 6,
+    paddingBottom: 2,
+  },
+  dayHeaderDate: {
+    fontSize: 13,
+    fontWeight: "700",
+  },
+  dayTotalsRow: {
+    flexDirection: "row",
+    gap: 10,
   },
   txCard: {
     padding: 14,

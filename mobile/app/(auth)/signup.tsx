@@ -11,6 +11,7 @@ import {
 import { Link, useRouter } from "expo-router";
 import { signUpSchema } from "@shared/lib/validations/auth";
 import { mapAuthErrorMessage } from "@shared/lib/auth/errors";
+import { isUserEmailVerified } from "@shared/lib/auth/routes";
 import { useAppTheme } from "@/context/ThemeContext";
 import { ANDROID_AUTH_CALLBACK_URL } from "@/lib/auth-redirect";
 import { getSupabaseClient, isSupabaseConfigured } from "@/lib/supabase";
@@ -35,8 +36,10 @@ export default function SignupScreen() {
   const [fieldErrors, setFieldErrors] = React.useState<Record<string, string | undefined>>({});
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = React.useState(false);
+  const submitLockRef = React.useRef(false);
 
   async function handleSignup() {
+    if (submitLockRef.current || isSubmitting) return;
     setErrorMsg(null);
     setFieldErrors({});
 
@@ -63,6 +66,7 @@ export default function SignupScreen() {
       return;
     }
 
+    submitLockRef.current = true;
     setIsSubmitting(true);
     try {
       const supabase = getSupabaseClient();
@@ -76,11 +80,19 @@ export default function SignupScreen() {
       });
 
       if (error) {
-        setErrorMsg(mapAuthErrorMessage(error.message));
+        setErrorMsg(mapAuthErrorMessage(error.message, error.code));
         return;
       }
 
       if (data.session) {
+        if (!isUserEmailVerified(data.user)) {
+          await supabase.auth.signOut();
+          router.replace({
+            pathname: "/(auth)/verify-email",
+            params: { email: parsed.data.email },
+          });
+          return;
+        }
         router.replace("/(tabs)/dashboard");
         return;
       }
@@ -99,6 +111,7 @@ export default function SignupScreen() {
     } catch {
       setErrorMsg("Network error creating account.");
     } finally {
+      submitLockRef.current = false;
       setIsSubmitting(false);
     }
   }

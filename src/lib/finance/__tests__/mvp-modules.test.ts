@@ -177,6 +177,50 @@ test("buildAnalyticsData filters date windows and computes payment method & cate
   assert.equal(allTime.fromDate, null);
   assert.equal(allTime.transactionCount, 3);
   assert.equal(allTime.totalExpenses, 1500);
+
+  // Month comparison & daily series
+  assert.equal(threeMonth.monthComparison.currentMonthKey, "2026-12");
+  assert.equal(threeMonth.monthComparison.previousMonthKey, "2026-11");
+  assert.equal(threeMonth.monthComparison.currentIncome, 4000);
+  assert.equal(threeMonth.monthComparison.previousExpenses, 1000);
+  assert.equal(threeMonth.monthComparison.currentSavings, 4000);
+  assert.equal(threeMonth.monthComparison.previousSavings, -1000);
+  assert.equal(threeMonth.dailySeries.length, 2);
+  assert.equal(threeMonth.dailySeries[0]?.date, "2026-12-01");
+
+  // Custom date range filtering for a previous month
+  const novOnly = buildAnalyticsData(rows, "all", ref, {
+    from: "2026-11-01",
+    to: "2026-11-30",
+  });
+  assert.equal(novOnly.transactionCount, 1);
+  assert.equal(novOnly.totalExpenses, 1000);
+  assert.equal(novOnly.totalIncome, 0);
+});
+
+test("computeBudgetProgressList excludes income transactions and computes ₹60,000 budget - ₹800 spend = ₹59,200 remaining", () => {
+  const res = computeBudgetProgressList(
+    [
+      {
+        id: "b-60k",
+        category_id: null,
+        month: "2026-12-01",
+        limit_amount: 60000,
+        alert_threshold_pct: 80,
+        category: null,
+      },
+    ],
+    [
+      { category_id: null, amount: 60000, type: "income" },
+      { category_id: "cat-1", amount: 800, type: "expense" },
+    ]
+  );
+
+  assert.equal(res.totalMonthlySpent, 800);
+  assert.equal(res.overallBudget?.limit_amount, 60000);
+  assert.equal(res.overallBudget?.spent_amount, 800);
+  assert.equal(res.overallBudget?.remaining_amount, 59200);
+  assert.equal(res.overallBudget?.status, "healthy");
 });
 
 test("INR currency helpers format rupees cleanly and normalize legacy USD defaults", () => {

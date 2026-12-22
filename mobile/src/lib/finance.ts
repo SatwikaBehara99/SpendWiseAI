@@ -1,5 +1,7 @@
 import {
   buildFinancialDashboardSummary,
+  getLocalIsoDate,
+  localCalendarAsUtcDate,
   parseAmount,
   type FinancialDashboardSummary,
   type RawDashboardTransactionRow,
@@ -19,6 +21,7 @@ import {
 import {
   buildAnalyticsData,
   getAnalyticsStartDate,
+  type AnalyticsCustomDateRange,
   type AnalyticsRange,
   type AnalyticsSummary,
 } from "@shared/lib/finance/analytics-math";
@@ -71,26 +74,57 @@ export interface MobileTransactionItem {
   category: Pick<CategoryRow, "id" | "name" | "icon" | "color" | "type"> | null;
 }
 
+const FULL_FETCH_BATCH_SIZE = 1000;
+const FULL_FETCH_MAX_BATCHES = 20;
+
+async function fetchAllWorkspaceTransactions(
+  workspaceId: string,
+  fromDate?: string | null
+): Promise<RawDashboardTransactionRow[]> {
+  const supabase = getSupabaseClient();
+  const rows: RawDashboardTransactionRow[] = [];
+
+  for (let batch = 0; batch < FULL_FETCH_MAX_BATCHES; batch += 1) {
+    const offset = batch * FULL_FETCH_BATCH_SIZE;
+    const to = offset + FULL_FETCH_BATCH_SIZE - 1;
+    let query = supabase
+      .from("transactions")
+      .select(
+        "id, type, amount, currency, description, merchant, transaction_date, payment_method, category:categories(id, name, color, icon)"
+      )
+      .eq("workspace_id", workspaceId)
+      .order("transaction_date", { ascending: false })
+      .order("created_at", { ascending: false })
+      .range(offset, to);
+
+    if (fromDate) {
+      query = query.gte("transaction_date", fromDate);
+    }
+
+    const { data, error } = await query;
+    if (error) {
+      throw error;
+    }
+
+    const chunk = (data ?? []) as unknown as RawDashboardTransactionRow[];
+    rows.push(...chunk);
+    if (chunk.length < FULL_FETCH_BATCH_SIZE) {
+      break;
+    }
+  }
+
+  return rows;
+}
+
 export async function fetchDashboardSummary(
   workspaceId: string
 ): Promise<FinancialDashboardSummary> {
-  const supabase = getSupabaseClient();
-  const { data, error } = await supabase
-    .from("transactions")
-    .select(
-      "id, type, amount, currency, description, merchant, transaction_date, payment_method, category:categories(id, name, color, icon)"
-    )
-    .eq("workspace_id", workspaceId)
-    .order("transaction_date", { ascending: false })
-    .order("created_at", { ascending: false });
-
-  if (error) {
+  try {
+    const rows = await fetchAllWorkspaceTransactions(workspaceId);
+    return buildFinancialDashboardSummary(rows, localCalendarAsUtcDate());
+  } catch {
     throw new Error("Unable to load dashboard summary.");
   }
-
-  return buildFinancialDashboardSummary(
-    (data ?? []) as unknown as RawDashboardTransactionRow[]
-  );
 }
 
 export async function fetchWorkspaceCategories(
@@ -167,6 +201,8 @@ export async function fetchPaginatedTransactions(params: {
   q?: string;
   type?: "all" | "income" | "expense";
   categoryId?: string;
+  from?: string;
+  to?: string;
 }): Promise<{ items: MobileTransactionItem[]; totalCount: number; hasMore: boolean }> {
   const supabase = getSupabaseClient();
   const offset = (Math.max(1, params.page) - 1) * MOBILE_TX_PAGE_SIZE;
@@ -184,6 +220,12 @@ export async function fetchPaginatedTransactions(params: {
   }
   if (params.categoryId && params.categoryId !== "all") {
     query = query.eq("category_id", params.categoryId);
+  }
+  if (params.from) {
+    query = query.gte("transaction_date", params.from);
+  }
+  if (params.to) {
+    query = query.lte("transaction_date", params.to);
   }
   const cleanSearch = sanitizePostgrestSearch(params.q ?? "");
   if (cleanSearch) {
@@ -581,7 +623,7 @@ export async function markWorkspaceBillPaid(params: {
   bill: BillListItem;
 }): Promise<string | null> {
   const supabase = getSupabaseClient();
-  const today = new Date().toISOString().slice(0, 10);
+  const today = getLocalIsoDate();
 
   const { error: txError } = await supabase.from("transactions").insert({
     workspace_id: params.workspaceId,
@@ -651,33 +693,29 @@ export async function deleteWorkspaceBill(
 
 export async function fetchAnalyticsSummary(
   workspaceId: string,
-  range: AnalyticsRange
+  range: AnalyticsRange,
+  customRange?: AnalyticsCustomDateRange
 ): Promise<AnalyticsSummary> {
-  const supabase = getSupabaseClient();
-  const fromDate = getAnalyticsStartDate(range);
+  const refDate = localCalendarAsUtcDate();
+  const customFrom = customRange?.from?.trim() || null;
+  const rangeFrom = customFrom ?? getAnalyticsStartDate(range, refDate);
+  const prevMonthStart = new Date(
+    Date.UTC(refDate.getUTCFullYear(), refDate.getUTCMonth() - 1, 1)
+  )
+    .toISOString()
+    .slice(0, 10);
+  const fetchFrom =
+    rangeFrom && rangeFrom > prevMonthStart ? prevMonthStart : rangeFrom;
 
-  let query = supabase
-    .from("transactions")
-    .select(
-      "id, type, amount, currency, description, merchant, transaction_date, payment_method, category:categories(id, name, color, icon)"
-    )
-    .eq("workspace_id", workspaceId)
-    .order("transaction_date", { ascending: false })
-    .order("created_at", { ascending: false });
-
-  if (fromDate) {
-    query = query.gte("transaction_date", fromDate);
-  }
-
-  const { data, error } = await query;
-  if (error) {
+  try {
+    const rows = await fetchAllWorkspaceTransactions(
+      workspaceId,
+      customFrom ? null : fetchFrom
+    );
+    return buildAnalyticsData(rows, range, refDate, customRange);
+  } catch {
     throw new Error("Unable to load analytics.");
   }
-
-  return buildAnalyticsData(
-    (data ?? []) as unknown as RawDashboardTransactionRow[],
-    range
-  );
 }
 
 export async function fetchAiInsightsList(

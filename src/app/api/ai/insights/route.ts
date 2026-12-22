@@ -10,6 +10,7 @@ import {
 } from "@/lib/finance/summary";
 import { estimateMonthlyEquivalent } from "@/lib/finance/bills";
 import {
+  classifyGeminiError,
   generateSpendingInsights,
   isGeminiApiConfigured,
 } from "@/lib/gemini/insights";
@@ -213,14 +214,17 @@ export async function POST(request: NextRequest) {
     }
 
     return NextResponse.json({ insight: saved }, { status: 201 });
-  } catch {
+  } catch (err) {
     await finalizeUsage("failed");
+    const classified = classifyGeminiError(err);
+    console.error("[AI_INSIGHTS_ERROR]", {
+      category: classified.category,
+      statusCode: classified.statusCode,
+      upstreamStatus: classified.upstreamStatus ?? null,
+    });
     return NextResponse.json(
-      {
-        error:
-          "Failed to generate insights from Gemini API. Verify your GEMINI_API_KEY and try again.",
-      },
-      { status: 502 }
+      { error: classified.message },
+      { status: classified.statusCode }
     );
   }
 }

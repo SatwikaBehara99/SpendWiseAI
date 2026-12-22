@@ -72,6 +72,7 @@ PostgreSQL schema and RLS definitions live in `supabase/migrations/`:
 - `0001_initial_schema.sql`: 9 tables (`profiles`, `workspaces`, `workspace_members`, `workspace_invitations`, `categories`, `transactions`, `budgets`, `bills_subscriptions`, `ai_insights`) + signup profile/workspace trigger.
 - `0002_rls_policies.sql`: Strict workspace membership & role RLS policies (`is_workspace_member`, `has_workspace_role`, `accept_workspace_invitation`) with `search_path = public` and minimal function grants.
 - `0003_storage_receipts.sql`: Private `receipts` bucket enforcing `<workspace_id>/<user_id>/<filename>` object paths, 5 MB limit, and allowed MIME types.
+- `0004_ai_usage_events.sql`: Append-only `ai_usage_events` ledger + atomic `SECURITY DEFINER` RPCs (`reserve_ai_insight_quota`, `finalize_ai_usage_event`) with transaction-scoped advisory locks enforcing 30s cooldown, 5/hr failed-attempt cap, 5/hr per-user quota, and 10/24h per-workspace quota.
 - `seed.sql`: Idempotent system income and expense categories (`ON CONFLICT DO NOTHING`).
 
 Key security invariants:
@@ -170,3 +171,60 @@ npx eas-cli build -p android --profile preview
 - **Defense-in-Depth Auth & RLS**: Middleware session refresh is paired with `React.cache`-scoped Server Component validation, private Storage object-path regexes, and zero trust in client workspace IDs.
 - **Hybrid Mobile + Server Security**: Android talks directly to Supabase for low-latency RLS-protected reads/writes and delegates secret-bearing workloads (`GEMINI_API_KEY`, CSV streaming) to authenticated Next.js Route Handlers via Bearer JWTs.
 - **Android Keystore Session Chunking**: Implemented `ChunkedSecureStoreAdapter` around `expo-secure-store` so encrypted JWT payloads larger than Android Keystore's ~2 KB entry limit persist reliably without reverting to unencrypted storage.
+
+---
+
+## Android APK Installation, Permissions & Security Architecture
+
+### Installing the Preview APK
+1. Download the `.apk` artifact directly from the EAS build link on your Android device (Android 8.0+ / API 26+).
+2. When prompted by Android Settings, allow installs from your browser/file manager for this session, complete installation, and turn the permission back off afterward.
+3. On Android 15/16 edge-to-edge devices, the bottom tab bar and standalone Stack screens automatically adapt to both **gesture navigation** and **3-button system navigation** via `react-native-safe-area-context`.
+
+### Permissions Declared (`mobile/app.json`)
+SpendWise AI uses strict least-privilege Android permissions:
+- `INTERNET`: Required for Supabase Auth/PostgreSQL/Storage and Next.js `/api/*` HTTPS calls.
+- `CAMERA`, `READ_MEDIA_IMAGES`, `READ_EXTERNAL_STORAGE`: Used only when capturing or picking receipt photos/PDFs to upload to the private `receipts` bucket.
+- `POST_NOTIFICATIONS`: Used only when scheduling local due-date reminders for recurring bills (`expo-notifications`).
+- **Explicitly Blocked:** `RECORD_AUDIO` and `SYSTEM_ALERT_WINDOW` are blocked via `android.blockedPermissions` (`tools:node="remove"`), `microphonePermission` is `false`, and `android:allowBackup` is `false`.
+
+### Why Sideload Warnings Appear (Reputation vs. Application Security)
+When installing an `.apk` outside Google Play, Android Chrome displays **"File might be harmful"** and Android/OEM installers (Play Protect or device security scanners) may display **"Possible risk detected"** or **"Security scan warning"**.
+- **Why this happens:** Any `.apk` downloaded directly from the web and signed with a private EAS internal keystore lacks Google Play Store provenance and Play Protect reputation—unlike `.aab` releases signed via Google Play App Signing.
+- **What is enforced inside the app:** Zero `GEMINI_API_KEY` or `SUPABASE_SERVICE_ROLE_KEY` secrets are bundled, `allowBackup` is disabled, sessions stay encrypted in Android Keystore (`expo-secure-store`), implicit `#access_token` deep links are rejected, HTTPS is enforced for production API calls, and all database/storage access is protected by PostgreSQL RLS.
+- **Public distribution recommendation:** Use the `production` profile (`buildType: "app-bundle"`) in `mobile/eas.json` and distribute through Google Play Store / Internal Testing to remove sideload provenance warnings.
+
+### GitHub Releases & APK Verification Workflow
+A manual workflow at `.github/workflows/android-release.yml` automates verification and **Draft** GitHub Release creation without storing credentials in the repository:
+1. Configure GitHub Repository Secret `EXPO_TOKEN` and Repository Variables `EXPO_PUBLIC_SUPABASE_URL`, `EXPO_PUBLIC_SUPABASE_ANON_KEY`, and `EXPO_PUBLIC_API_URL`.
+2. Trigger **Android APK Release** (`workflow_dispatch`) with a release tag (e.g., `mobile-v1.0.0`) and `create_draft_release: true`.
+3. The workflow runs shared web/mobile tests, `tsc --noEmit`, `expo install --check`, and `expo-doctor`, builds a signed EAS `preview` APK, verifies it with `node scripts/verify-apk.mjs <apk>`, generates `SHA256SUMS.txt`, and uploads both to a Draft GitHub Release for manual review.
+
+Local standalone APK verification (requires no Android SDK installation):
+```bash
+node scripts/verify-apk.mjs path/to/SpendWiseAI.apk
+```
+
+### Mobile Dependency Security Posture
+After applying compatible non-breaking updates and targeted overrides, `npm audit` in `mobile/` currently reports **21 remaining advisories** (**18 High**, **3 Moderate**, **0 Critical**) across five transitive dependency areas:
+- **Build-time / CLI tooling (not bundled into the compiled Android APK):** `tar` (via `@expo/cli`), `image-size` (via Metro local asset bundling), and `plist` (via iOS `@expo/config-plugins` / `xcode`).
+- **Runtime-bundled transitive dependencies:** `decode-uri-component` (via `expo-router` / `query-string`) and `css-what` (via `react-native-svg` / `css-select`).
+
+Compatibility constraints with **Expo SDK 54** (including pure-ESM upstream patches, Node.js engine requirements, and major API changes) prevent safely applying certain upstream fixes without risking breakages in the supported dependency stack. These residual risks have been reviewed and documented—they have **not** been eliminated—and dependency updates will be reassessed during a future Expo SDK upgrade.
+
+---
+
+## Portfolio Screenshots & Demo Video Guide
+
+Recommended screenshots (Light & Dark mode):
+1. **Dashboard (Web + Android)**: Monthly Income, Expenses, Balance, Savings Rate, 6-month bar chart, and Category Breakdown in `₹ INR`.
+2. **Transactions & Daily Grouping**: Search, type pills, Month/Exact-Date filters, daily `+₹`/`-₹` headers, and receipt preview modal.
+3. **Monthly Budgets & Bills**: ₹60,000 budget utilization bar, threshold badges, and recurring bill **Mark Paid** action.
+4. **Analytics & Month Comparison**: Current vs. Previous Month comparison card, daily cashflow totals, and CSV export.
+5. **AI Insights & Family Workspace**: Server-side Gemini spending recommendations, atomic quota enforcement (`429` cooldown), and Family member role management.
+
+Suggested 60–90s demo video scenes:
+1. Sign up & email verification flow (`spendwise://auth/callback` deep link returning straight to Dashboard).
+2. Adding ₹60,000 Income and an ₹800 Expense (showing live Balance, Savings, and Budget Remaining update consistently without double-counting).
+3. Filtering previous months/dates in Transaction History & viewing Current vs. Previous Month comparison in Analytics.
+4. Generating AI Spending Insights via Vercel + Gemini 3.5 Flash Lite and exporting formula-safe CSV.

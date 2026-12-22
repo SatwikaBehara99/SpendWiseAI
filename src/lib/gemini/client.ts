@@ -17,4 +17,8 @@ export function getGeminiClient(): GoogleGenAI {
   return new GoogleGenAI({ apiKey });
 }
 
-export const DEFAULT_GEMINI_MODEL = "gemini-2.5-flash";
+export const DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite";
+export const GEMINI_MODEL_CANDIDATES = [
+  DEFAULT_GEMINI_MODEL,
+  "gemini-flash-lite-latest",
+] as const;

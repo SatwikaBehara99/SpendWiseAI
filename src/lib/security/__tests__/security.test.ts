@@ -14,6 +14,8 @@ import {
   buildSpendingInsightsPrompt,
   sanitizePromptLabel,
 } from "../../gemini/prompt";
+import { DEFAULT_GEMINI_MODEL } from "../../gemini/client";
+import { classifyGeminiError } from "../../gemini/errors";
 import { getActiveWorkspaceCookieOptions } from "../../auth/cookies";
 import { resolveSafeCallbackOrigin } from "../../auth/callback-origin";
 
@@ -169,4 +171,34 @@ test("resolveSafeCallbackOrigin blocks untrusted x-forwarded-host spoofing", () 
     }),
     "http://localhost:3000"
   );
+});
+
+test("Gemini error classification distinguishes model 404, auth 403, quota 429, and invalid JSON", () => {
+  assert.equal(DEFAULT_GEMINI_MODEL, "gemini-3.5-flash-lite");
+
+  const modelErr = classifyGeminiError({
+    status: 404,
+    message: "This model models/gemini-2.5-flash is no longer available",
+  });
+  assert.equal(modelErr.category, "model");
+  assert.equal(modelErr.statusCode, 502);
+  assert.doesNotMatch(modelErr.message, /GEMINI_API_KEY/);
+
+  const authErr = classifyGeminiError({
+    status: 403,
+    message: "API_KEY_INVALID",
+  });
+  assert.equal(authErr.category, "auth");
+  assert.equal(authErr.statusCode, 502);
+
+  const quotaErr = classifyGeminiError({
+    status: 429,
+    message: "RESOURCE_EXHAUSTED",
+  });
+  assert.equal(quotaErr.category, "quota");
+  assert.equal(quotaErr.statusCode, 503);
+
+  const jsonErr = classifyGeminiError(new SyntaxError("Unexpected token"));
+  assert.equal(jsonErr.category, "invalid_response");
+  assert.equal(jsonErr.statusCode, 502);
 });

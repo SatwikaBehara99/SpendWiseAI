@@ -20,6 +20,30 @@ export interface AnalyticsMonthlyPoint {
   savingsRatePct: number | null;
 }
 
+export interface DailyCashflowPoint {
+  date: string;
+  income: number;
+  expenses: number;
+  net: number;
+  count: number;
+}
+
+export interface MonthComparisonSummary {
+  currentMonthKey: string;
+  currentMonthLabel: string;
+  previousMonthKey: string;
+  previousMonthLabel: string;
+  currentIncome: number;
+  previousIncome: number;
+  incomeDelta: number;
+  currentExpenses: number;
+  previousExpenses: number;
+  expensesDelta: number;
+  currentSavings: number;
+  previousSavings: number;
+  savingsDelta: number;
+}
+
 export interface PaymentMethodBreakdownItem {
   method: string;
   label: string;
@@ -27,6 +51,11 @@ export interface PaymentMethodBreakdownItem {
   incomeTotal: number;
   count: number;
   percentageOfExpenses: number;
+}
+
+export interface AnalyticsCustomDateRange {
+  from?: string | null;
+  to?: string | null;
 }
 
 export interface AnalyticsSummary {
@@ -40,6 +69,8 @@ export interface AnalyticsSummary {
   avgMonthlyExpenses: number;
   transactionCount: number;
   monthlySeries: AnalyticsMonthlyPoint[];
+  dailySeries: DailyCashflowPoint[];
+  monthComparison: MonthComparisonSummary;
   categoryBreakdown: CategoryBreakdownItem[];
   paymentMethods: PaymentMethodBreakdownItem[];
 }
@@ -166,24 +197,33 @@ function buildAllMonthBuckets(
   return result;
 }
 
+const round2 = (n: number) => Math.round(n * 100) / 100;
+
 export function buildAnalyticsData(
   rawRows: RawDashboardTransactionRow[],
   rangeInput: string | null | undefined = "6m",
-  referenceDate = new Date()
+  referenceDate = new Date(),
+  customRange?: AnalyticsCustomDateRange
 ): AnalyticsSummary {
   const range = normalizeAnalyticsRange(rangeInput);
-  const fromDate = getAnalyticsStartDate(range, referenceDate);
-  const toDate = referenceDate.toISOString().slice(0, 10);
+  const customFrom = customRange?.from?.trim() || null;
+  const customTo = customRange?.to?.trim() || null;
+  const fromDate = customFrom ?? getAnalyticsStartDate(range, referenceDate);
+  const toDate = customTo ?? referenceDate.toISOString().slice(0, 10);
 
   const allTransactions = normalizeTransactions(rawRows);
-  const filteredTransactions = fromDate
-    ? allTransactions.filter((tx) => tx.transaction_date >= fromDate)
-    : allTransactions;
+  const filteredTransactions = allTransactions.filter((tx) => {
+    if (tx.amount <= 0) return false;
+    if (fromDate && tx.transaction_date < fromDate) return false;
+    if (customTo && tx.transaction_date > customTo) return false;
+    return true;
+  });
 
   const monthCount = getRangeMonthCount(range);
-  const monthBuckets = monthCount
-    ? getRecentMonths(referenceDate, monthCount)
-    : buildAllMonthBuckets(filteredTransactions, referenceDate);
+  const monthBuckets =
+    customFrom || !monthCount
+      ? buildAllMonthBuckets(filteredTransactions, referenceDate)
+      : getRecentMonths(referenceDate, monthCount);
 
   const monthlyMap = new Map<
     string,
@@ -193,8 +233,33 @@ export function buildAnalyticsData(
     monthlyMap.set(bucket.monthKey, { income: 0, expenses: 0 });
   }
 
+  // Always compute accurate current-month vs previous-month totals from allTransactions
+  const twoMonths = getRecentMonths(referenceDate, 2);
+  const prevMonthMeta = twoMonths[0];
+  const currMonthMeta = twoMonths[1];
+  let currMonthIncome = 0;
+  let currMonthExpenses = 0;
+  let prevMonthIncome = 0;
+  let prevMonthExpenses = 0;
+
+  for (const tx of allTransactions) {
+    if (tx.amount <= 0) continue;
+    const mKey = getMonthKeyFromDateString(tx.transaction_date);
+    if (mKey === currMonthMeta.monthKey) {
+      if (tx.type === "income") currMonthIncome += tx.amount;
+      else currMonthExpenses += tx.amount;
+    } else if (mKey === prevMonthMeta.monthKey) {
+      if (tx.type === "income") prevMonthIncome += tx.amount;
+      else prevMonthExpenses += tx.amount;
+    }
+  }
+
   let totalIncome = 0;
   let totalExpenses = 0;
+  const dailyMap = new Map<
+    string,
+    { income: number; expenses: number; count: number }
+  >();
   const paymentMap = new Map<
     string,
     { expenseTotal: number; incomeTotal: number; count: number }
@@ -211,20 +276,30 @@ export function buildAnalyticsData(
     };
     methodAgg.count += 1;
 
+    const dayAgg = dailyMap.get(tx.transaction_date) ?? {
+      income: 0,
+      expenses: 0,
+      count: 0,
+    };
+    dayAgg.count += 1;
+
     if (tx.type === "income") {
       totalIncome += tx.amount;
+      dayAgg.income += tx.amount;
       methodAgg.incomeTotal += tx.amount;
       if (monthAgg) {
         monthAgg.income += tx.amount;
       }
     } else {
       totalExpenses += tx.amount;
+      dayAgg.expenses += tx.amount;
       methodAgg.expenseTotal += tx.amount;
       if (monthAgg) {
         monthAgg.expenses += tx.amount;
       }
     }
 
+    dailyMap.set(tx.transaction_date, dayAgg);
     paymentMap.set(methodKey, methodAgg);
   }
 
@@ -233,25 +308,68 @@ export function buildAnalyticsData(
       income: 0,
       expenses: 0,
     };
-    const net = totals.income - totals.expenses;
-    const savingsRatePct =
-      totals.income > 0 ? Math.round((net / totals.income) * 100) : null;
+    const inc = round2(totals.income);
+    const exp = round2(totals.expenses);
+    const net = round2(inc - exp);
+    const savingsRatePct = inc > 0 ? Math.round((net / inc) * 100) : null;
     return {
       monthKey: bucket.monthKey,
       label: bucket.label,
       fullLabel: bucket.fullLabel,
-      income: totals.income,
-      expenses: totals.expenses,
+      income: inc,
+      expenses: exp,
       net,
       savingsRatePct,
     };
   });
 
-  const netCashflow = totalIncome - totalExpenses;
+  const dailySeries: DailyCashflowPoint[] = Array.from(dailyMap.entries())
+    .sort(([a], [b]) => b.localeCompare(a))
+    .slice(0, 31)
+    .map(([date, agg]) => {
+      const inc = round2(agg.income);
+      const exp = round2(agg.expenses);
+      return {
+        date,
+        income: inc,
+        expenses: exp,
+        net: round2(inc - exp),
+        count: agg.count,
+      };
+    });
+
+  const currentIncome = round2(currMonthIncome);
+  const previousIncome = round2(prevMonthIncome);
+  const currentExpenses = round2(currMonthExpenses);
+  const previousExpenses = round2(prevMonthExpenses);
+  const currentSavings = round2(currentIncome - currentExpenses);
+  const previousSavings = round2(previousIncome - previousExpenses);
+
+  const monthComparison: MonthComparisonSummary = {
+    currentMonthKey: currMonthMeta.monthKey,
+    currentMonthLabel: currMonthMeta.fullLabel,
+    previousMonthKey: prevMonthMeta.monthKey,
+    previousMonthLabel: prevMonthMeta.fullLabel,
+    currentIncome,
+    previousIncome,
+    incomeDelta: round2(currentIncome - previousIncome),
+    currentExpenses,
+    previousExpenses,
+    expensesDelta: round2(currentExpenses - previousExpenses),
+    currentSavings,
+    previousSavings,
+    savingsDelta: round2(currentSavings - previousSavings),
+  };
+
+  const totalIncomeRounded = round2(totalIncome);
+  const totalExpensesRounded = round2(totalExpenses);
+  const netCashflow = round2(totalIncomeRounded - totalExpensesRounded);
   const savingsRatePct =
-    totalIncome > 0 ? Math.round((netCashflow / totalIncome) * 100) : null;
+    totalIncomeRounded > 0
+      ? Math.round((netCashflow / totalIncomeRounded) * 100)
+      : null;
   const activeMonths = Math.max(monthlySeries.length, 1);
-  const avgMonthlyExpenses = totalExpenses / activeMonths;
+  const avgMonthlyExpenses = round2(totalExpensesRounded / activeMonths);
 
   const categoryBreakdown = aggregateExpensesByCategory(filteredTransactions);
 
@@ -261,11 +379,13 @@ export function buildAnalyticsData(
     .map(([method, agg]) => ({
       method,
       label: formatPaymentMethodLabel(method),
-      expenseTotal: agg.expenseTotal,
-      incomeTotal: agg.incomeTotal,
+      expenseTotal: round2(agg.expenseTotal),
+      incomeTotal: round2(agg.incomeTotal),
       count: agg.count,
       percentageOfExpenses:
-        totalExpenses > 0 ? (agg.expenseTotal / totalExpenses) * 100 : 0,
+        totalExpensesRounded > 0
+          ? (agg.expenseTotal / totalExpensesRounded) * 100
+          : 0,
     }))
     .sort(
       (a, b) =>
@@ -278,13 +398,15 @@ export function buildAnalyticsData(
     range,
     fromDate,
     toDate,
-    totalIncome,
-    totalExpenses,
+    totalIncome: totalIncomeRounded,
+    totalExpenses: totalExpensesRounded,
     netCashflow,
     savingsRatePct,
     avgMonthlyExpenses,
     transactionCount: filteredTransactions.length,
     monthlySeries,
+    dailySeries,
+    monthComparison,
     categoryBreakdown,
     paymentMethods,
   };

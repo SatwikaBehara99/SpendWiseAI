@@ -20,6 +20,8 @@ import {
   parseAuthDeepLink,
 } from "../src/lib/auth-redirect";
 import { signUpSchema } from "../../src/lib/validations/auth";
+import { isUserEmailVerified } from "../../src/lib/auth/routes";
+import { mapAuthErrorMessage } from "../../src/lib/auth/errors";
 
 test("mobile INR currency formatter and fallback work identically to web", () => {
   assert.equal(resolveWorkspaceCurrency(undefined, undefined), "INR");
@@ -163,4 +165,19 @@ test("mobile signup schema enforces password strength and confirmPassword matchi
     confirmPassword: "Password123",
   });
   assert.equal(valid.success, true);
+});
+
+test("mobile enforces verified-email guard and accurate Supabase rate-limit copy", () => {
+  assert.equal(isUserEmailVerified({ email_confirmed_at: null }), false);
+  assert.equal(
+    isUserEmailVerified({ email_confirmed_at: "2026-12-22T07:00:00Z" }),
+    true
+  );
+  assert.match(
+    mapAuthErrorMessage(
+      "Email rate limit exceeded",
+      "over_email_send_rate_limit"
+    ),
+    /wait up to an hour/i
+  );
 });

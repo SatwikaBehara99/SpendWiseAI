@@ -29,6 +29,7 @@ import {
   PAYMENT_METHOD_OPTIONS,
   transactionSchema,
 } from "@/lib/validations/transaction";
+import { getLocalIsoDate } from "@/lib/finance/summary";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -57,7 +58,7 @@ const SELECT_CLASS_NAME =
   "h-10 w-full rounded-lg border border-input bg-background px-2.5 py-1 text-sm text-foreground transition-colors outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-input/30 dark:[color-scheme:dark] [&_option]:bg-popover [&_option]:text-popover-foreground";
 
 function getTodayIsoDate(): string {
-  return new Date().toISOString().slice(0, 10);
+  return getLocalIsoDate();
 }
 
 function TransactionFormBody({
