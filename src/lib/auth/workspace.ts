@@ -2,11 +2,15 @@ import { cache } from "react";
 import { cookies } from "next/headers";
 import { connection } from "next/server";
 import { createClient } from "@/lib/supabase/server";
+import {
+  ACTIVE_WORKSPACE_COOKIE,
+  getActiveWorkspaceCookieOptions,
+} from "@/lib/auth/cookies";
 import type { ProfileRow } from "@/types/database";
 import type { ActiveWorkspace } from "@/types/finance";
 import type { User } from "@supabase/supabase-js";
 
-export const ACTIVE_WORKSPACE_COOKIE = "spendwise_workspace_id";
+export { ACTIVE_WORKSPACE_COOKIE, getActiveWorkspaceCookieOptions };
 
 export interface AuthenticatedWorkspaceContext {
   user: User;

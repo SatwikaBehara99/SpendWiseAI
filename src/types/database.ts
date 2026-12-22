@@ -11,6 +11,7 @@ export type RecurrenceFrequency =
   | "yearly"
   | "one_time";
 export type BillStatus = "active" | "paused" | "paid" | "cancelled";
+export type AiUsageStatus = "reserved" | "succeeded" | "failed";
 
 export interface ProfileRow {
   id: string;
@@ -133,6 +134,16 @@ export interface AiInsightRow {
   recommendations: AiInsightRecommendation[];
   model: string;
   created_at: string;
+}
+
+export interface AiUsageEventRow {
+  id: string;
+  workspace_id: string;
+  user_id: string;
+  status: AiUsageStatus;
+  period_days: number;
+  created_at: string;
+  completed_at: string | null;
 }
 
 type StrictRow<T> = {
@@ -390,6 +401,27 @@ export type Database = {
           },
         ];
       };
+      ai_usage_events: {
+        Row: StrictRow<AiUsageEventRow>;
+        Insert: StrictInsert<AiUsageEventRow, "id" | "status" | "created_at" | "completed_at">;
+        Update: StrictUpdate<AiUsageEventRow>;
+        Relationships: [
+          {
+            foreignKeyName: "ai_usage_events_workspace_id_fkey";
+            columns: ["workspace_id"];
+            isOneToOne: false;
+            referencedRelation: "workspaces";
+            referencedColumns: ["id"];
+          },
+          {
+            foreignKeyName: "ai_usage_events_user_id_fkey";
+            columns: ["user_id"];
+            isOneToOne: false;
+            referencedRelation: "profiles";
+            referencedColumns: ["id"];
+          },
+        ];
+      };
     };
     Views: Record<string, never>;
     Functions: {
@@ -402,6 +434,13 @@ export type Database = {
       current_user_email: {
         Args: Record<PropertyKey, never>;
         Returns: string;
+      };
+      finalize_ai_usage_event: {
+        Args: {
+          p_event_id: string;
+          p_status: AiUsageStatus;
+        };
+        Returns: boolean;
       };
       has_workspace_role: {
         Args: {
@@ -416,6 +455,18 @@ export type Database = {
         };
         Returns: boolean;
       };
+      reserve_ai_insight_quota: {
+        Args: {
+          p_workspace_id: string;
+          p_period_days?: number;
+        };
+        Returns: Array<{
+          allowed: boolean;
+          event_id: string | null;
+          retry_after_seconds: number;
+          reason: string | null;
+        }>;
+      };
     };
     Enums: {
       workspace_type: WorkspaceType;
@@ -425,6 +476,7 @@ export type Database = {
       bill_kind: BillKind;
       recurrence_frequency: RecurrenceFrequency;
       bill_status: BillStatus;
+      ai_usage_status: AiUsageStatus;
     };
     CompositeTypes: Record<string, never>;
   };
