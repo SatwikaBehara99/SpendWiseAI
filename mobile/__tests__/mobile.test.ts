@@ -12,9 +12,11 @@ import {
 import { computeBudgetProgressList } from "../../src/lib/finance/budgets-math";
 import { computeNextDueDate } from "../../src/lib/finance/bills-math";
 import { getApiBaseUrl, isWebApiConfigured } from "../src/lib/api-config";
+import { cleanupStaleCsvExports } from "../src/lib/csv-cleanup";
 import {
   ANDROID_AUTH_CALLBACK_URL,
   ANDROID_RESET_CALLBACK_URL,
+  isValidAuthCallbackUrl,
   parseAuthDeepLink,
 } from "../src/lib/auth-redirect";
 import { signUpSchema } from "../../src/lib/validations/auth";
@@ -54,25 +56,36 @@ test("mobile shares receipt path builder and budget/bill math without duplicatio
   assert.equal(computeNextDueDate("2026-01-31", "monthly"), "2026-02-28");
 });
 
-test("EXPO_PUBLIC_API_URL is safely optional when unset or placeholder", () => {
-  assert.equal(isWebApiConfigured(undefined), false);
-  assert.equal(isWebApiConfigured(""), false);
-  assert.equal(isWebApiConfigured("https://your-vercel-domain.vercel.app"), false);
-  assert.equal(getApiBaseUrl(undefined), null);
-
-  assert.equal(isWebApiConfigured("https://spendwise.vercel.app/"), true);
+test("EXPO_PUBLIC_API_URL enforces HTTPS in production and allows local dev URLs only in dev", () => {
+  assert.equal(isWebApiConfigured(undefined, false), false);
+  assert.equal(isWebApiConfigured("", false), false);
   assert.equal(
-    getApiBaseUrl("https://spendwise.vercel.app/"),
+    isWebApiConfigured("https://your-vercel-domain.vercel.app", false),
+    false
+  );
+  assert.equal(isWebApiConfigured("http://spendwise.example.com", false), false);
+  assert.equal(isWebApiConfigured("https://localhost:3000", false), false);
+  assert.equal(isWebApiConfigured("http://10.0.2.2:3000", false), false);
+  assert.equal(getApiBaseUrl(undefined, false), null);
+
+  assert.equal(isWebApiConfigured("http://10.0.2.2:3000", true), true);
+  assert.equal(isWebApiConfigured("https://spendwise.vercel.app/", false), true);
+  assert.equal(
+    getApiBaseUrl("https://spendwise.vercel.app/", false),
     "https://spendwise.vercel.app"
   );
 });
 
-test("Android auth redirect constants and deep-link parser work across PKCE, OTP, and error URLs", () => {
+test("Android auth redirect parser validates scheme/path and rejects implicit #access_token URLs", () => {
   assert.equal(ANDROID_AUTH_CALLBACK_URL, "spendwise://auth/callback");
   assert.equal(
     ANDROID_RESET_CALLBACK_URL,
     "spendwise://auth/callback?type=recovery"
   );
+  assert.equal(isValidAuthCallbackUrl("spendwise://auth/callback?code=1"), true);
+  assert.equal(isValidAuthCallbackUrl("spendwise:///auth/callback?code=1"), true);
+  assert.equal(isValidAuthCallbackUrl("https://evil.example/auth/callback?code=1"), false);
+  assert.equal(isValidAuthCallbackUrl("spendwise://other/screen?code=1"), false);
 
   assert.deepEqual(
     parseAuthDeepLink("spendwise://auth/callback?code=abc-123"),
@@ -80,9 +93,19 @@ test("Android auth redirect constants and deep-link parser work across PKCE, OTP
   );
   assert.deepEqual(
     parseAuthDeepLink(
+      "spendwise://auth/callback?token_hash=hash-xyz&type=recovery"
+    ),
+    { tokenHash: "hash-xyz", type: "recovery" }
+  );
+  assert.deepEqual(
+    parseAuthDeepLink(
       "spendwise:///auth/callback?type=recovery#access_token=tok&refresh_token=ref"
     ),
-    { type: "recovery", accessToken: "tok", refreshToken: "ref" }
+    {
+      error: "unsupported_implicit_flow",
+      errorDescription:
+        "Legacy URL token fragments are disabled. Request a fresh verification link and open it directly.",
+    }
   );
   assert.deepEqual(
     parseAuthDeepLink(
@@ -93,6 +116,27 @@ test("Android auth redirect constants and deep-link parser work across PKCE, OTP
       errorDescription: "Email link is invalid or has expired",
     }
   );
+});
+
+test("cleanupStaleCsvExports deletes only temporary SpendWise CSV files", async () => {
+  const deletedUris: string[] = [];
+  const count = await cleanupStaleCsvExports("file:///cache/", {
+    readDirectoryAsync: async () => [
+      "spendwise-transactions-1000.csv",
+      "spendwise-transactions-2000.csv",
+      "other-file.txt",
+      "spendwise-image.jpg",
+    ],
+    deleteAsync: async (uri) => {
+      deletedUris.push(uri);
+    },
+  });
+
+  assert.equal(count, 2);
+  assert.deepEqual(deletedUris, [
+    "file:///cache/spendwise-transactions-1000.csv",
+    "file:///cache/spendwise-transactions-2000.csv",
+  ]);
 });
 
 test("mobile signup schema enforces password strength and confirmPassword matching", () => {

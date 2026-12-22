@@ -95,6 +95,7 @@ export async function POST(request: NextRequest) {
     (txRes.data ?? []) as unknown as RawDashboardTransactionRow[]
   );
 
+  // Reject empty-period requests before reserving quota so failed pre-checks never burn usage.
   if (normalized.length === 0) {
     return NextResponse.json(
       {
@@ -102,6 +103,41 @@ export async function POST(request: NextRequest) {
           "Add at least one transaction during this period before generating AI spending insights.",
       },
       { status: 400 }
+    );
+  }
+
+  const { data: reserveData, error: reserveError } = await auth.supabase.rpc(
+    "reserve_ai_insight_quota",
+    {
+      p_workspace_id: auth.activeWorkspace.id,
+      p_period_days: parsedBody.data.periodDays,
+    }
+  );
+
+  const reservation = Array.isArray(reserveData) ? reserveData[0] : reserveData;
+
+  if (reserveError || !reservation) {
+    return NextResponse.json(
+      { error: "Unable to verify AI rate limit right now. Please try again." },
+      { status: 503 }
+    );
+  }
+
+  if (!reservation.allowed || !reservation.event_id) {
+    const retrySeconds = Math.max(1, reservation.retry_after_seconds || 30);
+    return NextResponse.json(
+      {
+        error:
+          reservation.reason ??
+          "Rate limit exceeded. Please wait before generating another insight.",
+        retryAfterSeconds: retrySeconds,
+      },
+      {
+        status: 429,
+        headers: {
+          "Retry-After": String(retrySeconds),
+        },
+      }
     );
   }
 
@@ -119,6 +155,18 @@ export async function POST(request: NextRequest) {
       parseAmount(b.amount),
       b.frequency
     );
+  }
+
+  async function finalizeUsage(status: "succeeded" | "failed") {
+    if (!reservation?.event_id) return;
+    try {
+      await auth!.supabase.rpc("finalize_ai_usage_event", {
+        p_event_id: reservation.event_id,
+        p_status: status,
+      });
+    } catch {
+      // Best-effort finalization; stale 'reserved' entries expire after 5 minutes in SQL
+    }
   }
 
   try {
@@ -155,6 +203,8 @@ export async function POST(request: NextRequest) {
       .select("*")
       .single();
 
+    await finalizeUsage("succeeded");
+
     if (saveError || !saved) {
       return NextResponse.json(
         { error: "Generated insights could not be saved." },
@@ -164,6 +214,7 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({ insight: saved }, { status: 201 });
   } catch {
+    await finalizeUsage("failed");
     return NextResponse.json(
       {
         error:
