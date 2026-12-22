@@ -12,10 +12,11 @@ import type {
   AnalyticsRange,
   AnalyticsSummary,
 } from "@shared/lib/finance/analytics-math";
+import { isValidIsoDate } from "@shared/lib/validations/transaction";
 import { useAuth } from "@/context/AuthContext";
 import { useAppTheme } from "@/context/ThemeContext";
 import { exportTransactionsCsv } from "@/lib/api";
-import { formatCurrency } from "@/lib/currency";
+import { formatCurrency, formatShortDate } from "@/lib/currency";
 import { fetchAnalyticsSummary } from "@/lib/finance";
 import {
   Card,
@@ -27,6 +28,7 @@ import {
   AnalyticsTrendCard,
   CategoryBreakdownCard,
 } from "@/components/Charts";
+import { TextInput } from "react-native";
 
 const RANGES: Array<{ value: AnalyticsRange; label: string }> = [
   { value: "3m", label: "3M" },
@@ -41,6 +43,11 @@ export default function AnalyticsScreen() {
   const router = useRouter();
 
   const [range, setRange] = React.useState<AnalyticsRange>("6m");
+  const [useCustomDates, setUseCustomDates] = React.useState(false);
+  const [customFromInput, setCustomFromInput] = React.useState("");
+  const [customToInput, setCustomToInput] = React.useState("");
+  const [appliedFrom, setAppliedFrom] = React.useState<string | null>(null);
+  const [appliedTo, setAppliedTo] = React.useState<string | null>(null);
   const [summary, setSummary] = React.useState<AnalyticsSummary | null>(null);
   const [loading, setLoading] = React.useState(true);
   const [exporting, setExporting] = React.useState(false);
@@ -55,7 +62,11 @@ export default function AnalyticsScreen() {
     setLoading(true);
     setErrorMsg(null);
     try {
-      const data = await fetchAnalyticsSummary(activeWorkspace.id, range);
+      const data = await fetchAnalyticsSummary(
+        activeWorkspace.id,
+        range,
+        useCustomDates ? { from: appliedFrom, to: appliedTo } : undefined
+      );
       setSummary(data);
     } catch (err) {
       setErrorMsg(
@@ -64,7 +75,7 @@ export default function AnalyticsScreen() {
     } finally {
       setLoading(false);
     }
-  }, [activeWorkspace, range]);
+  }, [activeWorkspace, range, useCustomDates, appliedFrom, appliedTo]);
 
   useFocusEffect(
     React.useCallback(() => {
@@ -107,11 +118,14 @@ export default function AnalyticsScreen() {
     >
       <View style={styles.rangeRow}>
         {RANGES.map((opt) => {
-          const active = range === opt.value;
+          const active = !useCustomDates && range === opt.value;
           return (
             <Pressable
               key={opt.value}
-              onPress={() => setRange(opt.value)}
+              onPress={() => {
+                setUseCustomDates(false);
+                setRange(opt.value);
+              }}
               style={[
                 styles.rangePill,
                 {
@@ -132,7 +146,87 @@ export default function AnalyticsScreen() {
             </Pressable>
           );
         })}
+        <Pressable
+          onPress={() => setUseCustomDates((prev) => !prev)}
+          style={[
+            styles.rangePill,
+            {
+              backgroundColor: useCustomDates ? theme.primary : theme.surface,
+              borderColor: useCustomDates ? theme.primary : theme.border,
+            },
+          ]}
+        >
+          <Text
+            style={{
+              fontSize: 12,
+              fontWeight: "600",
+              color: useCustomDates ? theme.primaryText : theme.text,
+            }}
+          >
+            Dates
+          </Text>
+        </Pressable>
       </View>
+
+      {useCustomDates ? (
+        <Card style={{ gap: 8 }}>
+          <Text style={{ fontSize: 12, fontWeight: "600", color: theme.text }}>
+            Custom Date Range (YYYY-MM-DD)
+          </Text>
+          <View style={{ flexDirection: "row", gap: 8 }}>
+            <TextInput
+              value={customFromInput}
+              onChangeText={setCustomFromInput}
+              placeholder="From 2026-11-01"
+              placeholderTextColor={theme.textMuted}
+              style={[
+                styles.dateInput,
+                {
+                  backgroundColor: theme.surfaceMuted,
+                  borderColor: theme.border,
+                  color: theme.text,
+                },
+              ]}
+            />
+            <TextInput
+              value={customToInput}
+              onChangeText={setCustomToInput}
+              placeholder="To 2026-12-31"
+              placeholderTextColor={theme.textMuted}
+              style={[
+                styles.dateInput,
+                {
+                  backgroundColor: theme.surfaceMuted,
+                  borderColor: theme.border,
+                  color: theme.text,
+                },
+              ]}
+            />
+          </View>
+          <PrimaryButton
+            label="Apply Date Range"
+            variant="outline"
+            onPress={() => {
+              const fromTrim = customFromInput.trim();
+              const toTrim = customToInput.trim();
+              if (
+                (fromTrim && !isValidIsoDate(fromTrim)) ||
+                (toTrim && !isValidIsoDate(toTrim))
+              ) {
+                setErrorMsg("Enter valid YYYY-MM-DD dates for custom range.");
+                return;
+              }
+              if (fromTrim && toTrim && fromTrim > toTrim) {
+                setErrorMsg("'From' date must be on or before 'To' date.");
+                return;
+              }
+              setErrorMsg(null);
+              setAppliedFrom(fromTrim || null);
+              setAppliedTo(toTrim || null);
+            }}
+          />
+        </Card>
+      ) : null}
 
       <View style={{ flexDirection: "row", gap: 10 }}>
         <View style={{ flex: 1 }}>
@@ -206,6 +300,85 @@ export default function AnalyticsScreen() {
             hasData={summary.transactionCount > 0}
           />
 
+          <Card style={{ gap: 8 }}>
+            <Text style={{ fontSize: 15, fontWeight: "700", color: theme.text }}>
+              This Month vs. Last Month
+            </Text>
+            <Text style={{ fontSize: 12, color: theme.textMuted }}>
+              {summary.monthComparison.currentMonthLabel} compared to{" "}
+              {summary.monthComparison.previousMonthLabel}
+            </Text>
+            <View style={[styles.pmRow, { borderBottomColor: theme.border }]}>
+              <Text style={{ fontSize: 13, color: theme.text }}>Income</Text>
+              <Text style={{ fontSize: 13, fontWeight: "700", color: theme.income }}>
+                {formatCurrency(summary.monthComparison.currentIncome, currency)} (vs{" "}
+                {formatCurrency(summary.monthComparison.previousIncome, currency)})
+              </Text>
+            </View>
+            <View style={[styles.pmRow, { borderBottomColor: theme.border }]}>
+              <Text style={{ fontSize: 13, color: theme.text }}>Expenses</Text>
+              <Text style={{ fontSize: 13, fontWeight: "700", color: theme.expense }}>
+                {formatCurrency(summary.monthComparison.currentExpenses, currency)} (vs{" "}
+                {formatCurrency(summary.monthComparison.previousExpenses, currency)})
+              </Text>
+            </View>
+            <View style={[styles.pmRow, { borderBottomWidth: 0, paddingBottom: 0 }]}>
+              <Text style={{ fontSize: 13, color: theme.text }}>Net Savings</Text>
+              <Text
+                style={{
+                  fontSize: 13,
+                  fontWeight: "700",
+                  color:
+                    summary.monthComparison.currentSavings >= 0
+                      ? theme.income
+                      : theme.expense,
+                }}
+              >
+                {formatCurrency(summary.monthComparison.currentSavings, currency)} (vs{" "}
+                {formatCurrency(summary.monthComparison.previousSavings, currency)})
+              </Text>
+            </View>
+          </Card>
+
+          <Card style={{ gap: 8 }}>
+            <Text style={{ fontSize: 15, fontWeight: "700", color: theme.text }}>
+              Daily Totals (Recent Active Days)
+            </Text>
+            {summary.dailySeries.length === 0 ? (
+              <Text style={{ fontSize: 13, color: theme.textMuted }}>
+                No daily transaction activity in this range.
+              </Text>
+            ) : (
+              summary.dailySeries.slice(0, 10).map((day) => (
+                <View
+                  key={day.date}
+                  style={[styles.pmRow, { borderBottomColor: theme.border }]}
+                >
+                  <View>
+                    <Text style={{ fontSize: 13, fontWeight: "600", color: theme.text }}>
+                      {formatShortDate(day.date)}
+                    </Text>
+                    <Text style={{ fontSize: 11, color: theme.textMuted }}>
+                      {day.count} {day.count === 1 ? "entry" : "entries"}
+                    </Text>
+                  </View>
+                  <View style={{ alignItems: "flex-end" }}>
+                    {day.income > 0 ? (
+                      <Text style={{ fontSize: 12, fontWeight: "600", color: theme.income }}>
+                        +{formatCurrency(day.income, currency)}
+                      </Text>
+                    ) : null}
+                    {day.expenses > 0 ? (
+                      <Text style={{ fontSize: 12, fontWeight: "600", color: theme.expense }}>
+                        -{formatCurrency(day.expenses, currency)}
+                      </Text>
+                    ) : null}
+                  </View>
+                </View>
+              ))
+            )}
+          </Card>
+
           <CategoryBreakdownCard
             title="Top Spending Categories"
             items={summary.categoryBreakdown}
@@ -267,7 +440,15 @@ export default function AnalyticsScreen() {
 }
 
 const styles = StyleSheet.create({
-  scroll: { padding: 16, gap: 12, paddingBottom: 28 },
+  scroll: { padding: 16, gap: 12, paddingBottom: 24 },
+  dateInput: {
+    flex: 1,
+    height: 38,
+    borderRadius: 8,
+    borderWidth: 1,
+    paddingHorizontal: 10,
+    fontSize: 13,
+  },
   rangeRow: { flexDirection: "row", gap: 8 },
   rangePill: {
     flex: 1,

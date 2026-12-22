@@ -2,6 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   buildFinancialDashboardSummary,
+  getLocalIsoDate,
+  getLocalMonthKey,
+  groupTransactionsByDay,
+  localCalendarAsUtcDate,
   parseAmount,
   type RawDashboardTransactionRow,
 } from "../summary";
@@ -161,4 +165,85 @@ test("buildFinancialDashboardSummary limits recentTransactions to 6 items", () =
   assert.equal(summary.recentTransactions.length, 6);
   assert.equal(summary.recentTransactions[0]?.id, "tx-1");
   assert.equal(summary.recentTransactions[5]?.id, "tx-6");
+});
+
+test("buildFinancialDashboardSummary handles ₹60,000 income vs ₹800 expense and negative-only-when-justified scenarios", () => {
+  const ref = new Date("2026-12-22T12:00:00Z");
+
+  // Scenario A: Only ₹800 expense exists (budget ₹60,000 does NOT invent income or expense)
+  const onlyExpense = buildFinancialDashboardSummary(
+    [
+      {
+        id: "exp-800",
+        type: "expense",
+        amount: 800,
+        currency: "INR",
+        description: "Groceries",
+        merchant: null,
+        transaction_date: "2026-12-20",
+        payment_method: "upi",
+        category: null,
+      },
+    ],
+    ref
+  );
+  assert.equal(onlyExpense.totalBalance, -800);
+  assert.equal(onlyExpense.monthlySavings, -800);
+
+  // Scenario B: ₹60,000 salary + ₹800 expense -> +₹59,200 balance and savings
+  const withSalary = buildFinancialDashboardSummary(
+    [
+      {
+        id: "inc-60k",
+        type: "income",
+        amount: 60000,
+        currency: "INR",
+        description: "Monthly Salary",
+        merchant: "Employer",
+        transaction_date: "2026-12-01",
+        payment_method: "bank",
+        category: null,
+      },
+      {
+        id: "exp-800",
+        type: "expense",
+        amount: 800,
+        currency: "INR",
+        description: "Groceries",
+        merchant: null,
+        transaction_date: "2026-12-20",
+        payment_method: "upi",
+        category: null,
+      },
+    ],
+    ref
+  );
+  assert.equal(withSalary.totalIncome, 60000);
+  assert.equal(withSalary.totalExpenses, 800);
+  assert.equal(withSalary.totalBalance, 59200);
+  assert.equal(withSalary.monthlySavings, 59200);
+});
+
+test("groupTransactionsByDay and local calendar normalization compute accurate daily totals", () => {
+  const sampleDate = new Date(2026, 11, 1, 0, 15, 0); // Local Dec 1, 00:15
+  assert.equal(getLocalIsoDate(sampleDate), "2026-12-01");
+  assert.equal(getLocalMonthKey(sampleDate), "2026-12");
+  assert.equal(
+    localCalendarAsUtcDate(sampleDate).toISOString().slice(0, 10),
+    "2026-12-01"
+  );
+
+  const grouped = groupTransactionsByDay([
+    { transaction_date: "2026-12-20", type: "expense" as const, amount: 800 },
+    { transaction_date: "2026-12-20", type: "income" as const, amount: 2000 },
+    { transaction_date: "2026-11-15", type: "expense" as const, amount: 500 },
+  ]);
+
+  assert.equal(grouped.length, 2);
+  assert.equal(grouped[0]?.date, "2026-12-20");
+  assert.equal(grouped[0]?.income, 2000);
+  assert.equal(grouped[0]?.expenses, 800);
+  assert.equal(grouped[0]?.net, 1200);
+  assert.equal(grouped[1]?.date, "2026-11-15");
+  assert.equal(grouped[1]?.net, -500);
 });

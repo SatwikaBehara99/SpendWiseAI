@@ -10,6 +10,8 @@ import {
 import * as ImagePicker from "expo-image-picker";
 import * as WebBrowser from "expo-web-browser";
 import { useLocalSearchParams, useRouter } from "expo-router";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { getLocalIsoDate } from "@shared/lib/finance/summary";
 import { PAYMENT_METHOD_OPTIONS } from "@shared/lib/validations/transaction";
 import { useAuth } from "@/context/AuthContext";
 import { useAppTheme } from "@/context/ThemeContext";
@@ -43,6 +45,7 @@ export default function TransactionFormScreen() {
   const { theme } = useAppTheme();
   const { activeWorkspace, user, currency } = useAuth();
   const router = useRouter();
+  const insets = useSafeAreaInsets();
 
   const isEditing = Boolean(params.id);
   const initialReceipt = params.receiptPath || null;
@@ -53,7 +56,7 @@ export default function TransactionFormScreen() {
   const [title, setTitle] = React.useState(params.title ?? "");
   const [amount, setAmount] = React.useState(params.amount ?? "");
   const [transactionDate, setTransactionDate] = React.useState(
-    params.transactionDate || new Date().toISOString().slice(0, 10)
+    params.transactionDate || getLocalIsoDate()
   );
   const [categoryId, setCategoryId] = React.useState<string>(
     params.categoryId ?? ""
@@ -181,7 +184,10 @@ export default function TransactionFormScreen() {
   return (
     <ScrollView
       style={{ flex: 1, backgroundColor: theme.background }}
-      contentContainerStyle={styles.scroll}
+      contentContainerStyle={[
+        styles.scroll,
+        { paddingBottom: 24 + insets.bottom },
+      ]}
       keyboardShouldPersistTaps="handled"
     >
       {errorMsg ? <StatusBanner kind="error" message={errorMsg} /> : null}

@@ -1,7 +1,8 @@
 import React from "react";
-import { Pressable } from "react-native";
+import { Platform, Pressable } from "react-native";
 import { Tabs, useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useAppTheme } from "@/context/ThemeContext";
 import { useAuth } from "@/context/AuthContext";
 
@@ -9,6 +10,11 @@ export default function TabsLayout() {
   const { theme, toggleTheme } = useAppTheme();
   const { activeWorkspace } = useAuth();
   const router = useRouter();
+  const insets = useSafeAreaInsets();
+  const bottomInset = Math.max(
+    insets.bottom,
+    Platform.OS === "android" ? 10 : 8
+  );
 
   return (
     <Tabs
@@ -16,12 +22,16 @@ export default function TabsLayout() {
         headerStyle: { backgroundColor: theme.surface },
         headerTintColor: theme.text,
         headerShadowVisible: false,
+        tabBarHideOnKeyboard: true,
         tabBarStyle: {
           backgroundColor: theme.tabBar,
           borderTopColor: theme.border,
-          height: 60,
-          paddingBottom: 6,
+          height: 58 + bottomInset,
+          paddingBottom: bottomInset,
           paddingTop: 6,
+        },
+        tabBarItemStyle: {
+          paddingVertical: 2,
         },
         tabBarActiveTintColor: theme.primary,
         tabBarInactiveTintColor: theme.textMuted,

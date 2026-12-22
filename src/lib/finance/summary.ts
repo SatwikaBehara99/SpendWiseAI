@@ -80,6 +80,82 @@ export function getMonthKeyFromDateString(dateStr: string): string {
   return dateStr.slice(0, 7);
 }
 
+export function getLocalIsoDate(date: Date = new Date()): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+export function getLocalMonthKey(date: Date = new Date()): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  return `${year}-${month}`;
+}
+
+/**
+ * Normalizes the caller's local calendar date into a UTC-noon Date so month
+ * calculations match the device's local month even near midnight (e.g. IST 00:00-05:30).
+ */
+export function localCalendarAsUtcDate(date: Date = new Date()): Date {
+  return new Date(
+    Date.UTC(date.getFullYear(), date.getMonth(), date.getDate(), 12, 0, 0)
+  );
+}
+
+export interface DailyGroupedTransactions<
+  T extends { transaction_date: string; type: "income" | "expense"; amount: number },
+> {
+  date: string;
+  income: number;
+  expenses: number;
+  net: number;
+  items: T[];
+}
+
+export function groupTransactionsByDay<
+  T extends { transaction_date: string; type: "income" | "expense"; amount: number },
+>(items: readonly T[]): DailyGroupedTransactions<T>[] {
+  const map = new Map<string, DailyGroupedTransactions<T>>();
+
+  for (const item of items) {
+    const amt = parseAmount(item.amount);
+    const dateKey = item.transaction_date;
+    let bucket = map.get(dateKey);
+    if (!bucket) {
+      bucket = {
+        date: dateKey,
+        income: 0,
+        expenses: 0,
+        net: 0,
+        items: [],
+      };
+      map.set(dateKey, bucket);
+    }
+    if (amt > 0) {
+      if (item.type === "income") {
+        bucket.income += amt;
+      } else {
+        bucket.expenses += amt;
+      }
+    }
+    bucket.items.push(item);
+  }
+
+  return Array.from(map.values())
+    .sort((a, b) => b.date.localeCompare(a.date))
+    .map((group) => {
+      const income = Math.round(group.income * 100) / 100;
+      const expenses = Math.round(group.expenses * 100) / 100;
+      return {
+        ...group,
+        income,
+        expenses,
+        net: Math.round((income - expenses) * 100) / 100,
+      };
+    });
+}
+
 export function getMonthKey(date: Date): string {
   const year = date.getUTCFullYear();
   const month = String(date.getUTCMonth() + 1).padStart(2, "0");
@@ -215,6 +291,7 @@ export function buildFinancialDashboardSummary(
 
   for (const tx of transactions) {
     const amount = parseAmount(tx.amount);
+    if (amount <= 0) continue;
     const txMonthKey = getMonthKeyFromDateString(tx.transaction_date);
 
     if (tx.type === "income") {

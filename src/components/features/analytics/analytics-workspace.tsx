@@ -11,7 +11,7 @@ import {
   Sparkles,
   Wallet,
 } from "lucide-react";
-import { formatCurrency } from "@/lib/utils";
+import { formatCurrency, formatShortDate } from "@/lib/utils";
 import type {
   AnalyticsRange,
   AnalyticsSummary,
@@ -231,6 +231,97 @@ export function AnalyticsWorkspace({
                 currency={currency}
               />
             </div>
+          </div>
+
+          <div className="grid gap-6 lg:grid-cols-2">
+            <Card>
+              <CardHeader>
+                <CardTitle>Current vs. Previous Month</CardTitle>
+                <CardDescription>
+                  {summary.monthComparison.currentMonthLabel} compared with{" "}
+                  {summary.monthComparison.previousMonthLabel}
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-3 text-sm">
+                <div className="flex items-center justify-between border-b border-border/60 pb-2">
+                  <span className="text-muted-foreground">Income</span>
+                  <span className="font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">
+                    {formatCurrency(summary.monthComparison.currentIncome, currency)}{" "}
+                    <span className="text-xs text-muted-foreground">
+                      (prev {formatCurrency(summary.monthComparison.previousIncome, currency)})
+                    </span>
+                  </span>
+                </div>
+                <div className="flex items-center justify-between border-b border-border/60 pb-2">
+                  <span className="text-muted-foreground">Expenses</span>
+                  <span className="font-semibold tabular-nums text-rose-600 dark:text-rose-400">
+                    {formatCurrency(summary.monthComparison.currentExpenses, currency)}{" "}
+                    <span className="text-xs text-muted-foreground">
+                      (prev {formatCurrency(summary.monthComparison.previousExpenses, currency)})
+                    </span>
+                  </span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-muted-foreground">Monthly Savings</span>
+                  <span
+                    className={`font-semibold tabular-nums ${
+                      summary.monthComparison.currentSavings >= 0
+                        ? "text-emerald-600 dark:text-emerald-400"
+                        : "text-rose-600 dark:text-rose-400"
+                    }`}
+                  >
+                    {formatCurrency(summary.monthComparison.currentSavings, currency)}{" "}
+                    <span className="text-xs text-muted-foreground">
+                      (prev {formatCurrency(summary.monthComparison.previousSavings, currency)})
+                    </span>
+                  </span>
+                </div>
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardHeader>
+                <CardTitle>Daily Income & Expense Totals</CardTitle>
+                <CardDescription>
+                  Recent daily totals within the selected analytics window
+                </CardDescription>
+              </CardHeader>
+              <CardContent>
+                {summary.dailySeries.length === 0 ? (
+                  <p className="py-6 text-center text-sm text-muted-foreground">
+                    No daily activity recorded in this period.
+                  </p>
+                ) : (
+                  <div className="divide-y divide-border/60">
+                    {summary.dailySeries.slice(0, 8).map((day) => (
+                      <div
+                        key={day.date}
+                        className="flex items-center justify-between gap-3 py-2 text-sm first:pt-0 last:pb-0"
+                      >
+                        <div>
+                          <p className="font-medium">{formatShortDate(day.date)}</p>
+                          <p className="text-xs text-muted-foreground">
+                            {day.count} {day.count === 1 ? "entry" : "entries"}
+                          </p>
+                        </div>
+                        <div className="text-right tabular-nums">
+                          {day.income > 0 && (
+                            <span className="mr-2 font-medium text-emerald-600 dark:text-emerald-400">
+                              +{formatCurrency(day.income, currency)}
+                            </span>
+                          )}
+                          {day.expenses > 0 && (
+                            <span className="font-medium text-rose-600 dark:text-rose-400">
+                              -{formatCurrency(day.expenses, currency)}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </CardContent>
+            </Card>
           </div>
 
           <div className="grid gap-6 lg:grid-cols-2">

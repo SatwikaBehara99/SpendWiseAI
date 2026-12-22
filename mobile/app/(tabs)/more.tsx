@@ -119,7 +119,7 @@ export default function MoreScreen() {
 }
 
 const styles = StyleSheet.create({
-  scroll: { padding: 16, gap: 14 },
+  scroll: { padding: 16, gap: 14, paddingBottom: 24 },
   rowBetween: {
     flexDirection: "row",
     justifyContent: "space-between",
