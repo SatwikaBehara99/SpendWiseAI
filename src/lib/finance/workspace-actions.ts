@@ -5,6 +5,7 @@ import { cookies } from "next/headers";
 import { createClient } from "@/lib/supabase/server";
 import {
   ACTIVE_WORKSPACE_COOKIE,
+  getActiveWorkspaceCookieOptions,
   getAuthenticatedWorkspaceContext,
 } from "@/lib/auth/workspace";
 import { uuidSchema } from "@/lib/validations/transaction";
@@ -43,12 +44,11 @@ export async function switchWorkspaceAction(
   }
 
   const cookieStore = await cookies();
-  cookieStore.set(ACTIVE_WORKSPACE_COOKIE, target.id, {
-    httpOnly: true,
-    sameSite: "lax",
-    path: "/",
-    maxAge: 60 * 60 * 24 * 365,
-  });
+  cookieStore.set(
+    ACTIVE_WORKSPACE_COOKIE,
+    target.id,
+    getActiveWorkspaceCookieOptions()
+  );
 
   revalidatePath("/", "layout");
   return { success: true, message: `Switched to ${target.name}.` };
@@ -127,12 +127,11 @@ export async function createFamilyWorkspaceAction(input: {
   }
 
   const cookieStore = await cookies();
-  cookieStore.set(ACTIVE_WORKSPACE_COOKIE, data.id, {
-    httpOnly: true,
-    sameSite: "lax",
-    path: "/",
-    maxAge: 60 * 60 * 24 * 365,
-  });
+  cookieStore.set(
+    ACTIVE_WORKSPACE_COOKIE,
+    data.id,
+    getActiveWorkspaceCookieOptions()
+  );
 
   revalidatePath("/", "layout");
   return {
@@ -344,12 +343,11 @@ export async function acceptInvitationAction(
   }
 
   const cookieStore = await cookies();
-  cookieStore.set(ACTIVE_WORKSPACE_COOKIE, workspaceId, {
-    httpOnly: true,
-    sameSite: "lax",
-    path: "/",
-    maxAge: 60 * 60 * 24 * 365,
-  });
+  cookieStore.set(
+    ACTIVE_WORKSPACE_COOKIE,
+    workspaceId,
+    getActiveWorkspaceCookieOptions()
+  );
 
   revalidatePath("/", "layout");
   return {

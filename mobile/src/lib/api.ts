@@ -5,6 +5,10 @@ import { parseAmount } from "@shared/lib/finance/summary";
 import type { AiInsightRow } from "@shared/types/database";
 import { resolveWorkspaceCurrency } from "./currency";
 import { getApiBaseUrl, isWebApiConfigured } from "./api-config";
+import {
+  cleanupStaleCsvExports,
+  CSV_EXPORT_PREFIX,
+} from "./csv-cleanup";
 import { getSupabaseClient } from "./supabase";
 
 export { getApiBaseUrl, isWebApiConfigured };
@@ -192,7 +196,9 @@ export async function exportTransactionsCsv(params: {
     throw new Error("Local file storage is unavailable on this device.");
   }
 
-  const fileUri = `${baseDir}spendwise-transactions-${Date.now()}.csv`;
+  await cleanupStaleCsvExports(baseDir, FileSystem);
+
+  const fileUri = `${baseDir}${CSV_EXPORT_PREFIX}${Date.now()}.csv`;
   await FileSystem.writeAsStringAsync(fileUri, csvText, {
     encoding: FileSystem.EncodingType.UTF8,
   });
@@ -204,6 +210,15 @@ export async function exportTransactionsCsv(params: {
       dialogTitle: "Export SpendWise Transactions CSV",
       UTI: "public.comma-separated-values-text",
     });
+    // Allow Android share intent receivers to read the file before removing from cache
+    const timer = setTimeout(() => {
+      void FileSystem.deleteAsync(fileUri, { idempotent: true }).catch(
+        () => undefined
+      );
+    }, 60_000);
+    if (typeof (timer as { unref?: () => void }).unref === "function") {
+      (timer as { unref: () => void }).unref();
+    }
   }
 
   return fileUri;
