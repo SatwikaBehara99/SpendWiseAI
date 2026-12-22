@@ -20,17 +20,34 @@ on:
         default: true
         type: boolean
 
-permissions:
-  contents: write
+permissions: {}
 
 jobs:
-  verify-and-release-apk:
-    name: Verify, Build & Draft Release APK
+  verify-and-build:
+    name: Verify, Build & Cryptographically Check APK
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
 
     steps:
+      - name: Validate release tag format
+        env:
+          VERSION_TAG: ${{ inputs.version_tag }}
+          EAS_PROFILE: ${{ inputs.eas_profile }}
+        run: |
+          if [[ ! "$VERSION_TAG" =~ ^[A-Za-z0-9._-]+$ ]]; then
+            echo "Invalid version_tag: must match ^[A-Za-z0-9._-]+$" >&2
+            exit 1
+          fi
+          if [ "$EAS_PROFILE" != "preview" ]; then
+            echo "Invalid eas_profile: only preview is permitted" >&2
+            exit 1
+          fi
+
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js 20
         uses: actions/setup-node@v4
@@ -76,51 +93,89 @@ jobs:
 
       - name: Build signed Android APK via EAS
         working-directory: mobile
+        env:
+          EAS_PROFILE: ${{ inputs.eas_profile }}
         run: |
           eas build \
             --platform android \
-            --profile "${{ inputs.eas_profile }}" \
+            --profile "$EAS_PROFILE" \
             --non-interactive \
             --wait \
             --json > ../eas-build-result.json
 
-      - name: Download and verify APK artifact
+      - name: Download, cryptographically verify, and checksum APK
         env:
           VERSION_TAG: ${{ inputs.version_tag }}
         run: |
+          mkdir -p release-artifacts
           APK_URL=$(node -e "const r = JSON.parse(require('fs').readFileSync('eas-build-result.json','utf8')); const item = Array.isArray(r) ? r[0] : r; console.log(item?.artifacts?.buildUrl || item?.artifacts?.applicationArchiveUrl || '');")
           test -n "$APK_URL"
-          APK_FILE="SpendWiseAI-${VERSION_TAG}-android.apk"
+          APK_FILE="release-artifacts/SpendWiseAI-${VERSION_TAG}-android.apk"
           curl -fsSL "$APK_URL" -o "$APK_FILE"
-          node scripts/verify-apk.mjs "$APK_FILE" > apk-verification-report.json
-          sha256sum "$APK_FILE" > SHA256SUMS.txt
-          cat apk-verification-report.json
-          cat SHA256SUMS.txt
+          APKSIGNER=$(find "${ANDROID_HOME}/build-tools" -name apksigner -type f | sort -V | tail -n 1)
+          test -x "$APKSIGNER"
+          "$APKSIGNER" verify --verbose --print-certs "$APK_FILE"
+          node scripts/verify-apk.mjs "$APK_FILE" > release-artifacts/apk-verification-report.json
+          (cd release-artifacts && sha256sum "SpendWiseAI-${VERSION_TAG}-android.apk" > SHA256SUMS.txt)
+          cat release-artifacts/apk-verification-report.json
+          cat release-artifacts/SHA256SUMS.txt
 
-      - name: Upload APK and checksum to GitHub Release
+      - name: Upload verified APK artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: apk-release-bundle
+          path: |
+            release-artifacts/*.apk
+            release-artifacts/SHA256SUMS.txt
+            release-artifacts/apk-verification-report.json
+          retention-days: 7
+          if-no-files-found: error
+
+  draft-release:
+    name: Create Draft GitHub Release
+    needs: verify-and-build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Download verified APK artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: apk-release-bundle
+          path: release-artifacts
+
+      - name: Verify checksum and create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           VERSION_TAG: ${{ inputs.version_tag }}
           IS_DRAFT: ${{ inputs.create_draft_release }}
         run: |
-          APK_FILE="SpendWiseAI-${VERSION_TAG}-android.apk"
-          SHA_VALUE=$(cut -d' ' -f1 SHA256SUMS.txt)
+          if [[ ! "$VERSION_TAG" =~ ^[A-Za-z0-9._-]+$ ]]; then
+            echo "Invalid version_tag" >&2
+            exit 1
+          fi
+          (cd release-artifacts && sha256sum -c SHA256SUMS.txt)
+          APK_FILE="release-artifacts/SpendWiseAI-${VERSION_TAG}-android.apk"
+          SHA_VALUE=$(cut -d' ' -f1 release-artifacts/SHA256SUMS.txt)
           cat > release-notes.md <<EOF
           Signed EAS preview APK for Android 8.0+ (API 26+).
 
           - **SHA-256:** \`${SHA_VALUE}\`
-          - **Verification:** \`allowBackup=false\`, least-privilege manifest permissions, zero bundled server secrets.
+          - **Verification:** \`apksigner verify\` + \`allowBackup=false\`, least-privilege manifest permissions, zero bundled server secrets.
           - **Sideload note:** Standard Chrome / Play Protect sideload warnings appear because preview APKs are distributed outside Google Play App Signing.
           EOF
           sed -i 's/^          //' release-notes.md
-          DRAFT_FLAG=""
-          if [ "$IS_DRAFT" = "true" ]; then
-            DRAFT_FLAG="--draft"
-          fi
-          gh release create "$VERSION_TAG" \
-            "$APK_FILE" \
-            SHA256SUMS.txt \
-            $DRAFT_FLAG \
-            --target "${{ github.sha }}" \
-            --title "SpendWise AI Android ${VERSION_TAG}" \
+          RELEASE_ARGS=(
+            "$VERSION_TAG"
+            "$APK_FILE"
+            "release-artifacts/SHA256SUMS.txt"
+            --target "${{ github.sha }}"
+            --title "SpendWise AI Android ${VERSION_TAG}"
             --notes-file release-notes.md
+          )
+          if [ "$IS_DRAFT" = "true" ]; then
+            RELEASE_ARGS+=(--draft)
+          fi
+          gh release create "${RELEASE_ARGS[@]}"
