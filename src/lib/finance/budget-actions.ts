@@ -95,13 +95,24 @@ export async function upsertBudgetAction(
     });
 
     if (error) {
+      if (error.code === "23505") {
+        return {
+          success: false,
+          message:
+            "A budget for this target and month already exists. Edit the existing budget instead.",
+        };
+      }
       return { success: false, message: "Unable to create budget." };
     }
   }
 
   revalidatePath("/budgets");
   revalidatePath("/dashboard");
-  return { success: true, message: "Monthly budget saved." };
+  revalidatePath("/analytics");
+  return {
+    success: true,
+    message: existing ? "Monthly budget updated." : "Monthly budget saved.",
+  };
 }
 
 export async function deleteBudgetAction(

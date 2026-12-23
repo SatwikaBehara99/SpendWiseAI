@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { getLocalMonthKey } from "../finance/summary";
 import { uuidSchema } from "./transaction";
 
 const HEX_COLOR_REGEX = /^#[0-9a-fA-F]{6}$/;
@@ -19,6 +20,25 @@ export const CATEGORY_COLOR_PRESETS = [
   "#64748b",
 ] as const;
 
+export const CATEGORY_ICON_PRESETS = [
+  { id: "tag", label: "General" },
+  { id: "utensils", label: "Food" },
+  { id: "shopping-cart", label: "Groceries" },
+  { id: "shopping-bag", label: "Shopping" },
+  { id: "car", label: "Transport" },
+  { id: "home", label: "Home" },
+  { id: "zap", label: "Utilities" },
+  { id: "heart-pulse", label: "Health" },
+  { id: "film", label: "Leisure" },
+  { id: "graduation-cap", label: "Education" },
+  { id: "plane", label: "Travel" },
+  { id: "briefcase", label: "Work" },
+  { id: "laptop", label: "Tech" },
+  { id: "trending-up", label: "Investing" },
+  { id: "gift", label: "Gifts" },
+  { id: "wallet", label: "Finance" },
+] as const;
+
 export const categorySchema = z.object({
   name: z
     .string()
@@ -34,11 +54,24 @@ export const categorySchema = z.object({
   icon: z.string().trim().min(1).max(32).default("tag"),
 });
 
+export const categoryUpdateSchema = z.object({
+  name: z
+    .string()
+    .trim()
+    .min(1, "Category name is required.")
+    .max(50, "Category name must be 50 characters or fewer."),
+  color: z
+    .string()
+    .trim()
+    .regex(HEX_COLOR_REGEX, "Select a valid hex color."),
+  icon: z.string().trim().min(1).max(32),
+});
+
 export const monthParamSchema = z
   .string()
   .trim()
   .regex(MONTH_REGEX, "Invalid month format (YYYY-MM).")
-  .catch(new Date().toISOString().slice(0, 7));
+  .catch(() => getLocalMonthKey());
 
 export const budgetSchema = z.object({
   month: z.string().trim().regex(MONTH_REGEX, "Select a valid month."),

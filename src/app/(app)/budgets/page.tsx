@@ -50,7 +50,7 @@ async function BudgetsContent({
   ]);
 
   const expenseCategories = categoriesData.categories.filter(
-    (c) => c.type === "expense"
+    (c) => c.type === "expense" && !c.is_archived
   );
   const currency = resolveWorkspaceCurrency(
     context.activeWorkspace.currency,

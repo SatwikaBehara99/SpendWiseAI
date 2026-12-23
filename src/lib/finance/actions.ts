@@ -134,6 +134,8 @@ export async function createTransactionAction(
 
   revalidatePath("/dashboard");
   revalidatePath("/transactions");
+  revalidatePath("/analytics");
+  revalidatePath("/budgets");
 
   return {
     success: true,
@@ -263,6 +265,8 @@ export async function updateTransactionAction(
 
   revalidatePath("/dashboard");
   revalidatePath("/transactions");
+  revalidatePath("/analytics");
+  revalidatePath("/budgets");
 
   return {
     success: true,
@@ -326,6 +330,8 @@ export async function deleteTransactionAction(
 
   revalidatePath("/dashboard");
   revalidatePath("/transactions");
+  revalidatePath("/analytics");
+  revalidatePath("/budgets");
 
   return {
     success: true,

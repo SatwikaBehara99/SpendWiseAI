@@ -54,11 +54,31 @@ export default function BudgetsScreen() {
   const [selectedCatId, setSelectedCatId] = React.useState<string | null>(null);
   const [limitAmount, setLimitAmount] = React.useState("");
   const [thresholdPct, setThresholdPct] = React.useState("80");
+  const scrollRef = React.useRef<ScrollView>(null);
 
   const [loading, setLoading] = React.useState(true);
   const [saving, setSaving] = React.useState(false);
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
   const [statusMsg, setStatusMsg] = React.useState<string | null>(null);
+
+  const existingBudgetForTarget = React.useMemo(() => {
+    if (selectedCatId === null) {
+      return overallBudget;
+    }
+    return (
+      categoryBudgets.find((b) => b.category_id === selectedCatId) ?? null
+    );
+  }, [selectedCatId, overallBudget, categoryBudgets]);
+
+  React.useEffect(() => {
+    if (existingBudgetForTarget) {
+      setLimitAmount(String(existingBudgetForTarget.limit_amount));
+      setThresholdPct(String(existingBudgetForTarget.alert_threshold_pct));
+    } else {
+      setLimitAmount("");
+      setThresholdPct("80");
+    }
+  }, [existingBudgetForTarget]);
 
   const load = React.useCallback(async () => {
     if (!activeWorkspace) {
@@ -75,7 +95,9 @@ export default function BudgetsScreen() {
       setOverallBudget(budgetRes.overallBudget);
       setCategoryBudgets(budgetRes.categoryBudgets);
       setTotalSpent(budgetRes.totalMonthlySpent);
-      setCategories(cats.filter((c) => c.type === "expense"));
+      setCategories(
+        cats.filter((c) => c.type === "expense" && !c.is_archived)
+      );
     } catch (err) {
       setErrorMsg(
         err instanceof Error ? err.message : "Unable to load budgets."
@@ -97,8 +119,17 @@ export default function BudgetsScreen() {
     setMonth(next.toISOString().slice(0, 7));
   }
 
+  function handleSelectBudgetForEdit(item: BudgetItemProgress) {
+    setErrorMsg(null);
+    setStatusMsg(null);
+    setSelectedCatId(item.category_id);
+    setLimitAmount(String(item.limit_amount));
+    setThresholdPct(String(item.alert_threshold_pct));
+    scrollRef.current?.scrollToEnd({ animated: true });
+  }
+
   async function handleSaveBudget() {
-    if (!activeWorkspace || !user) return;
+    if (!activeWorkspace || !user || saving) return;
     setErrorMsg(null);
     setStatusMsg(null);
     const parsedLimit = Number(limitAmount);
@@ -110,7 +141,7 @@ export default function BudgetsScreen() {
 
     setSaving(true);
     try {
-      await upsertWorkspaceBudget({
+      const result = await upsertWorkspaceBudget({
         workspaceId: activeWorkspace.id,
         userId: user.id,
         categoryId: selectedCatId,
@@ -118,8 +149,11 @@ export default function BudgetsScreen() {
         limitAmount: parsedLimit,
         alertThresholdPct: parsedThreshold,
       });
-      setLimitAmount("");
-      setStatusMsg("Monthly budget saved.");
+      setStatusMsg(
+        result.updated
+          ? "Monthly budget updated."
+          : "Monthly budget created."
+      );
       await load();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Failed to save budget.");
@@ -190,8 +224,21 @@ export default function BudgetsScreen() {
                     : "income"
               }
             />
+            {canWrite ? (
+              <Pressable
+                onPress={() => handleSelectBudgetForEdit(item)}
+                hitSlop={8}
+                accessibilityLabel={`Edit ${item.category_name}`}
+              >
+                <Ionicons name="create-outline" size={18} color={theme.primary} />
+              </Pressable>
+            ) : null}
             {canDelete ? (
-              <Pressable onPress={() => handleDelete(item)} hitSlop={8}>
+              <Pressable
+                onPress={() => handleDelete(item)}
+                hitSlop={8}
+                accessibilityLabel={`Delete ${item.category_name}`}
+              >
                 <Ionicons name="trash-outline" size={18} color={theme.expense} />
               </Pressable>
             ) : null}
@@ -233,6 +280,7 @@ export default function BudgetsScreen() {
 
   return (
     <ScrollView
+      ref={scrollRef}
       style={{ flex: 1, backgroundColor: theme.background }}
       contentContainerStyle={styles.scroll}
       refreshControl={
@@ -290,9 +338,16 @@ export default function BudgetsScreen() {
 
       {canWrite ? (
         <Card>
-          <Text style={[styles.cardTitle, { color: theme.text, marginBottom: 12 }]}>
-            Set / Update Budget
+          <Text style={[styles.cardTitle, { color: theme.text, marginBottom: 6 }]}>
+            {existingBudgetForTarget
+              ? `Edit ${existingBudgetForTarget.category_name} (${month})`
+              : `Set New Budget (${month})`}
           </Text>
+          {existingBudgetForTarget ? (
+            <Text style={{ fontSize: 12, color: theme.textMuted, marginBottom: 10 }}>
+              A limit of {formatCurrency(existingBudgetForTarget.limit_amount, currency)} is already set for {month}. Saving updates the existing budget instead of creating a duplicate.
+            </Text>
+          ) : null}
           <Text style={{ fontSize: 12, color: theme.textMuted, marginBottom: 8 }}>
             Target category
           </Text>
@@ -322,11 +377,14 @@ export default function BudgetsScreen() {
                       selectedCatId === null ? theme.primaryText : theme.text,
                   }}
                 >
-                  Overall Budget
+                  {overallBudget ? "Overall Budget (Set)" : "Overall Budget"}
                 </Text>
               </Pressable>
               {categories.map((cat) => {
                 const selected = selectedCatId === cat.id;
+                const alreadySet = categoryBudgets.some(
+                  (b) => b.category_id === cat.id
+                );
                 return (
                   <Pressable
                     key={cat.id}
@@ -347,7 +405,7 @@ export default function BudgetsScreen() {
                         color: selected ? theme.primaryText : theme.text,
                       }}
                     >
-                      {cat.name}
+                      {alreadySet ? `${cat.name} (Set)` : cat.name}
                     </Text>
                   </Pressable>
                 );
@@ -370,7 +428,11 @@ export default function BudgetsScreen() {
             placeholder="80"
           />
           <PrimaryButton
-            label="Save Monthly Budget"
+            label={
+              existingBudgetForTarget
+                ? "Update Monthly Budget"
+                : "Save Monthly Budget"
+            }
             onPress={handleSaveBudget}
             loading={saving}
             icon="save-outline"

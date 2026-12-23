@@ -181,3 +181,32 @@ test("mobile enforces verified-email guard and accurate Supabase rate-limit copy
     /wait up to an hour/i
   );
 });
+
+test("mobile budget isolation prevents overall duplicate confusion and category warnings never affect overall status", () => {
+  const result = computeBudgetProgressList(
+    [
+      {
+        id: "b-overall",
+        category_id: null,
+        month: "2026-12-01",
+        limit_amount: 100000,
+        alert_threshold_pct: 80,
+        category: null,
+      },
+      {
+        id: "b-dining",
+        category_id: "cat-dining",
+        month: "2026-12-01",
+        limit_amount: 25000,
+        alert_threshold_pct: 80,
+        category: { id: "cat-dining", name: "Dining Out", color: "#f97316" },
+      },
+    ],
+    [{ category_id: "cat-dining", amount: 25500, type: "expense" }]
+  );
+
+  assert.equal(result.overallBudget?.status, "healthy");
+  assert.equal(result.overallBudget?.remaining_amount, 74500);
+  assert.equal(result.categoryBudgets[0]?.status, "exceeded");
+  assert.equal(result.categoryBudgets[0]?.remaining_amount, -500);
+});

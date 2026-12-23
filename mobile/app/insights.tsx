@@ -1,5 +1,6 @@
 import React from "react";
 import {
+  Alert,
   Pressable,
   RefreshControl,
   ScrollView,
@@ -14,6 +15,7 @@ import { useAuth } from "@/context/AuthContext";
 import { useAppTheme } from "@/context/ThemeContext";
 import {
   deleteAiInsightApi,
+  fetchApiHealth,
   isWebApiConfigured,
   requestAiInsights,
 } from "@/lib/api";
@@ -37,8 +39,13 @@ export default function InsightsScreen() {
   const [insights, setInsights] = React.useState<AiInsightRow[]>([]);
   const [loading, setLoading] = React.useState(true);
   const [generating, setGenerating] = React.useState(false);
+  const [aiServerConfigured, setAiServerConfigured] = React.useState<
+    boolean | null
+  >(null);
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
   const [statusMsg, setStatusMsg] = React.useState<string | null>(null);
+
+  const webApiConfigured = isWebApiConfigured();
 
   const load = React.useCallback(async () => {
     if (!activeWorkspace) {
@@ -48,7 +55,14 @@ export default function InsightsScreen() {
     setLoading(true);
     setErrorMsg(null);
     try {
-      setInsights(await fetchAiInsightsList(activeWorkspace.id));
+      const [list, health] = await Promise.all([
+        fetchAiInsightsList(activeWorkspace.id),
+        webApiConfigured
+          ? fetchApiHealth()
+          : Promise.resolve({ reachable: false, aiConfigured: false }),
+      ]);
+      setInsights(list);
+      setAiServerConfigured(health.aiConfigured);
     } catch (err) {
       setErrorMsg(
         err instanceof Error ? err.message : "Unable to load AI insights."
@@ -56,7 +70,7 @@ export default function InsightsScreen() {
     } finally {
       setLoading(false);
     }
-  }, [activeWorkspace]);
+  }, [activeWorkspace, webApiConfigured]);
 
   useFocusEffect(
     React.useCallback(() => {
@@ -65,14 +79,16 @@ export default function InsightsScreen() {
   );
 
   async function handleGenerate() {
-    if (!activeWorkspace) return;
+    if (!activeWorkspace || generating) return;
     setGenerating(true);
     setErrorMsg(null);
     setStatusMsg(null);
     try {
       const created = await requestAiInsights(periodDays, activeWorkspace.id);
       setInsights((prev) => [created, ...prev]);
-      setStatusMsg("Gemini spending insights generated securely via backend API.");
+      setStatusMsg(
+        `Gemini spending insights for the last ${periodDays} days generated and saved.`
+      );
     } catch (err) {
       setErrorMsg(
         err instanceof Error ? err.message : "AI generation failed."
@@ -82,20 +98,30 @@ export default function InsightsScreen() {
     }
   }
 
-  async function handleDelete(insightId: string) {
+  function handleDelete(insightId: string) {
     if (!activeWorkspace) return;
-    try {
-      await deleteAiInsightApi(insightId, activeWorkspace.id);
-      setInsights((prev) => prev.filter((item) => item.id !== insightId));
-    } catch (err) {
-      setErrorMsg(
-        err instanceof Error ? err.message : "Could not remove insight."
-      );
-    }
+    Alert.alert("Remove report", "Delete this saved AI insight report?", [
+      { text: "Cancel", style: "cancel" },
+      {
+        text: "Delete",
+        style: "destructive",
+        onPress: async () => {
+          try {
+            await deleteAiInsightApi(insightId, activeWorkspace.id);
+            setInsights((prev) => prev.filter((item) => item.id !== insightId));
+            setStatusMsg("Saved insight report removed.");
+          } catch (err) {
+            setErrorMsg(
+              err instanceof Error ? err.message : "Could not remove insight."
+            );
+          }
+        },
+      },
+    ]);
   }
 
   const canGenerate = activeWorkspace?.role !== "viewer";
-  const webApiConfigured = isWebApiConfigured();
+  const aiUnavailable = !webApiConfigured || aiServerConfigured === false;
 
   return (
     <ScrollView
@@ -115,12 +141,17 @@ export default function InsightsScreen() {
       {!webApiConfigured ? (
         <StatusBanner
           kind="info"
-          message="AI Insights is currently unavailable because EXPO_PUBLIC_API_URL is not configured yet. Core finance features work offline/directly via Supabase, and AI Insights will activate once the web backend is deployed."
+          message="AI Insights is unavailable because EXPO_PUBLIC_API_URL is not configured in this build. Core finance features work via Supabase."
+        />
+      ) : aiServerConfigured === false ? (
+        <StatusBanner
+          kind="error"
+          message="Backend server is reachable, but GEMINI_API_KEY is not configured in the Vercel server environment. Add GEMINI_API_KEY on Vercel and redeploy to enable AI insights."
         />
       ) : (
         <StatusBanner
           kind="info"
-          message="AI analysis runs server-side via Next.js (/api/ai/insights) using your Supabase session token. No Gemini keys are stored on this device."
+          message="AI analysis runs server-side via Next.js (/api/ai/insights) using your verified Supabase session. No Gemini API keys are stored on your phone."
         />
       )}
 
@@ -156,13 +187,17 @@ export default function InsightsScreen() {
       {canGenerate ? (
         <PrimaryButton
           label={
-            webApiConfigured
-              ? "Generate AI Insights"
-              : "Generate AI Insights (Web API Pending)"
+            !webApiConfigured
+              ? "Generate AI Insights (Web API Pending)"
+              : aiServerConfigured === false
+                ? "Generate AI Insights (Server Key Missing)"
+                : generating
+                  ? "Analyzing Spending..."
+                  : "Generate AI Insights"
           }
           icon="sparkles-outline"
           loading={generating}
-          disabled={!webApiConfigured}
+          disabled={aiUnavailable}
           onPress={handleGenerate}
         />
       ) : null}
@@ -176,7 +211,11 @@ export default function InsightsScreen() {
         <EmptyState
           icon="sparkles-outline"
           title="No AI insight reports yet"
-          description="Tap Generate AI Insights above once your backend server and GEMINI_API_KEY are configured."
+          description={
+            aiUnavailable
+              ? "Configure the Next.js backend URL and server-side GEMINI_API_KEY to enable AI spending reports."
+              : "Select a 30-, 60-, or 90-day period above and tap Generate AI Insights to analyze your workspace transactions."
+          }
         />
       ) : (
         insights.map((insight) => {

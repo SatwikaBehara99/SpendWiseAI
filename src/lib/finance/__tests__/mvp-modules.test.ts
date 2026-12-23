@@ -14,7 +14,20 @@ import {
   sanitizeReceiptFilename,
 } from "../receipts";
 import { buildAnalyticsData } from "../analytics-math";
+import {
+  buildFinancialDashboardSummary,
+  getLocalIsoDate,
+  getLocalMonthKey,
+  groupTransactionsByDay,
+  localCalendarAsUtcDate,
+  normalizeTransactions,
+} from "../summary";
 import { buildCsvDocument, escapeCsvCell } from "../../csv";
+import {
+  CATEGORY_ICON_PRESETS,
+  categorySchema,
+  categoryUpdateSchema,
+} from "../../validations/category-budget";
 import { formatCurrency, resolveWorkspaceCurrency } from "../../utils";
 
 test("getMonthDateBounds computes UTC start and next-month boundary accurately", () => {
@@ -231,4 +244,187 @@ test("INR currency helpers format rupees cleanly and normalize legacy USD defaul
   assert.equal(formatCurrency(123456.78), "₹1,23,456.78");
   assert.equal(formatCurrency(2500, "USD"), "₹2,500.00");
   assert.equal(formatCurrency(2500, "INR"), "₹2,500.00");
+});
+
+test("India/Asia/Kolkata calendar helpers avoid midnight UTC date and month shifts", () => {
+  // 2026-12-31T19:00:00Z is 2027-01-01 00:30:00 IST (already January 1 in India)
+  const istNewYearUtc = new Date("2026-12-31T19:00:00.000Z");
+  assert.equal(getLocalIsoDate(istNewYearUtc), "2027-01-01");
+  assert.equal(getLocalMonthKey(istNewYearUtc), "2027-01");
+  const normalizedUtc = localCalendarAsUtcDate(istNewYearUtc);
+  assert.equal(normalizedUtc.getUTCFullYear(), 2027);
+  assert.equal(normalizedUtc.getUTCMonth(), 0);
+  assert.equal(normalizedUtc.getUTCDate(), 1);
+});
+
+test("dashboard financial balance handles empty, income-only, expense-only, same-day, month-boundary, and duplicate-ID scenarios", () => {
+  const ref = new Date(Date.UTC(2026, 11, 15, 12, 0, 0));
+
+  const emptySummary = buildFinancialDashboardSummary([], ref);
+  assert.equal(emptySummary.totalBalance, 0);
+  assert.equal(emptySummary.monthlySavings, 0);
+  assert.equal(emptySummary.transactionCount, 0);
+
+  const incomeOnly = buildFinancialDashboardSummary(
+    [
+      {
+        id: "t1",
+        type: "income",
+        amount: 50000,
+        currency: "INR",
+        description: "Salary",
+        merchant: null,
+        transaction_date: "2026-12-01",
+        payment_method: "bank",
+        category: null,
+      },
+    ],
+    ref
+  );
+  assert.equal(incomeOnly.totalBalance, 50000);
+  assert.equal(incomeOnly.monthlySavings, 50000);
+
+  const expenseOnly = buildFinancialDashboardSummary(
+    [
+      {
+        id: "t2",
+        type: "expense",
+        amount: 1200,
+        currency: "INR",
+        description: "Fuel",
+        merchant: null,
+        transaction_date: "2026-12-02",
+        payment_method: "upi",
+        category: null,
+      },
+    ],
+    ref
+  );
+  assert.equal(expenseOnly.totalBalance, -1200);
+  assert.equal(expenseOnly.monthlySavings, -1200);
+
+  // Deduplication + crossing month boundaries + multiple transactions on same date
+  const mixed = [
+    {
+      id: "t-prev",
+      type: "income" as const,
+      amount: 10000,
+      currency: "INR",
+      description: "Nov Bonus",
+      merchant: null,
+      transaction_date: "2026-11-30",
+      payment_method: "bank",
+      category: null,
+    },
+    {
+      id: "t-day-1",
+      type: "income" as const,
+      amount: 60000,
+      currency: "INR",
+      description: "Dec Salary",
+      merchant: null,
+      transaction_date: "2026-12-05",
+      payment_method: "bank",
+      category: null,
+    },
+    {
+      id: "t-day-2",
+      type: "expense" as const,
+      amount: 2500,
+      currency: "INR",
+      description: "Groceries",
+      merchant: null,
+      transaction_date: "2026-12-05",
+      payment_method: "upi",
+      category: null,
+    },
+    // Duplicate ID simulated from overlapping paged fetch
+    {
+      id: "t-day-2",
+      type: "expense" as const,
+      amount: 2500,
+      currency: "INR",
+      description: "Groceries",
+      merchant: null,
+      transaction_date: "2026-12-05",
+      payment_method: "upi",
+      category: null,
+    },
+  ];
+
+  const deduped = normalizeTransactions(mixed);
+  assert.equal(deduped.length, 3);
+
+  const summary = buildFinancialDashboardSummary(mixed, ref);
+  assert.equal(summary.totalIncome, 70000);
+  assert.equal(summary.totalExpenses, 2500);
+  assert.equal(summary.totalBalance, 67500);
+  assert.equal(summary.monthlyIncome, 60000);
+  assert.equal(summary.monthlyExpenses, 2500);
+  assert.equal(summary.monthlySavings, 57500);
+
+  const daily = groupTransactionsByDay(deduped);
+  assert.equal(daily[0]?.date, "2026-12-05");
+  assert.equal(daily[0]?.income, 60000);
+  assert.equal(daily[0]?.expenses, 2500);
+  assert.equal(daily[0]?.net, 57500);
+});
+
+test("₹25,000 category budget warning does not trigger ₹1,00,000 overall budget warning", () => {
+  const res = computeBudgetProgressList(
+    [
+      {
+        id: "b-overall",
+        category_id: null,
+        month: "2026-12-01",
+        limit_amount: 100000,
+        alert_threshold_pct: 80,
+        category: null,
+      },
+      {
+        id: "b-cat",
+        category_id: "cat-groceries",
+        month: "2026-12-01",
+        limit_amount: 25000,
+        alert_threshold_pct: 80,
+        category: { id: "cat-groceries", name: "Groceries", color: "#f59e0b" },
+      },
+    ],
+    [{ category_id: "cat-groceries", amount: 21000, type: "expense" }]
+  );
+
+  assert.equal(res.overallBudget?.limit_amount, 100000);
+  assert.equal(res.overallBudget?.spent_amount, 21000);
+  assert.equal(res.overallBudget?.remaining_amount, 79000);
+  assert.equal(res.overallBudget?.status, "healthy");
+
+  assert.equal(res.categoryBudgets.length, 1);
+  assert.equal(res.categoryBudgets[0]?.limit_amount, 25000);
+  assert.equal(res.categoryBudgets[0]?.spent_amount, 21000);
+  assert.equal(res.categoryBudgets[0]?.remaining_amount, 4000);
+  assert.equal(res.categoryBudgets[0]?.status, "warning");
+});
+
+test("custom category creation and update schemas enforce valid names, icons, and hex colors", () => {
+  const created = categorySchema.safeParse({
+    name: "  Tuition  ",
+    type: "expense",
+    color: "#10b981",
+    icon: CATEGORY_ICON_PRESETS[0].id,
+  });
+  assert.equal(created.success, true);
+
+  const edited = categoryUpdateSchema.safeParse({
+    name: "School Tuition",
+    color: "#6366f1",
+    icon: "graduation-cap",
+  });
+  assert.equal(edited.success, true);
+
+  const badColor = categoryUpdateSchema.safeParse({
+    name: "Valid",
+    color: "not-a-hex",
+    icon: "tag",
+  });
+  assert.equal(badColor.success, false);
 });
