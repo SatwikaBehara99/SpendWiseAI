@@ -7,6 +7,7 @@ import {
   AlertTriangle,
   CheckCircle2,
   Loader2,
+  Pencil,
   PiggyBank,
   Plus,
   Trash2,
@@ -48,14 +49,24 @@ const SELECT_CLASS =
 function BudgetProgressCard({
   item,
   currency,
+  canEdit,
   canDelete,
-  onDelete,
+  onEdit,
+  onRequestDelete,
+  confirmDeleteId,
+  onCancelDelete,
+  onConfirmDelete,
   deletingId,
 }: {
   item: BudgetItemProgress;
   currency: string;
+  canEdit: boolean;
   canDelete: boolean;
-  onDelete: (id: string) => void;
+  onEdit: (item: BudgetItemProgress) => void;
+  onRequestDelete: (id: string) => void;
+  confirmDeleteId: string | null;
+  onCancelDelete: () => void;
+  onConfirmDelete: (id: string) => void;
   deletingId: string | null;
 }) {
   const barColor =
@@ -64,6 +75,7 @@ function BudgetProgressCard({
       : item.status === "warning"
         ? "bg-amber-500"
         : "bg-emerald-500";
+  const confirming = confirmDeleteId === item.id;
 
   return (
     <Card>
@@ -98,13 +110,25 @@ function BudgetProgressCard({
               On track
             </Badge>
           )}
+          {canEdit && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              onClick={() => onEdit(item)}
+              aria-label={`Edit budget for ${item.category_name}`}
+              className="cursor-pointer text-muted-foreground hover:text-foreground"
+            >
+              <Pencil className="size-3.5" />
+            </Button>
+          )}
           {canDelete && (
             <Button
               type="button"
               variant="ghost"
               size="icon-sm"
               disabled={deletingId === item.id}
-              onClick={() => onDelete(item.id)}
+              onClick={() => onRequestDelete(item.id)}
               aria-label={`Delete budget for ${item.category_name}`}
               className="cursor-pointer text-muted-foreground hover:text-destructive"
             >
@@ -135,6 +159,33 @@ function BudgetProgressCard({
               : `${formatCurrency(Math.abs(item.remaining_amount), currency)} over`}
           </span>
         </div>
+        {confirming && (
+          <div className="mt-2 flex items-center justify-between gap-2 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs">
+            <span className="font-medium text-destructive">
+              Delete this budget limit?
+            </span>
+            <div className="flex items-center gap-1.5">
+              <Button
+                type="button"
+                variant="outline"
+                size="xs"
+                onClick={onCancelDelete}
+                disabled={deletingId === item.id}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                variant="destructive"
+                size="xs"
+                onClick={() => onConfirmDelete(item.id)}
+                disabled={deletingId === item.id}
+              >
+                {deletingId === item.id ? "Deleting..." : "Confirm"}
+              </Button>
+            </div>
+          </div>
+        )}
       </CardContent>
     </Card>
   );
@@ -152,15 +203,52 @@ export function BudgetsWorkspace({
 }: BudgetsWorkspaceProps) {
   const router = useRouter();
   const [categoryId, setCategoryId] = React.useState("overall");
-  const [limitAmount, setLimitAmount] = React.useState("");
-  const [thresholdPct, setThresholdPct] = React.useState("80");
+  const [limitAmount, setLimitAmount] = React.useState(() =>
+    overallBudget ? String(overallBudget.limit_amount) : ""
+  );
+  const [thresholdPct, setThresholdPct] = React.useState(() =>
+    overallBudget ? String(overallBudget.alert_threshold_pct) : "80"
+  );
   const [isSaving, setIsSaving] = React.useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = React.useState<string | null>(
+    null
+  );
   const [deletingId, setDeletingId] = React.useState<string | null>(null);
   const [statusMessage, setStatusMessage] = React.useState<string | null>(null);
   const [errorMessage, setErrorMessage] = React.useState<string | null>(null);
 
   const canWrite = workspaceRole !== "viewer";
   const canDelete = workspaceRole === "owner" || workspaceRole === "admin";
+
+  const existingBudgetForTarget = React.useMemo(() => {
+    if (categoryId === "overall") return overallBudget;
+    return (
+      categoryBudgets.find((b) => b.category_id === categoryId) ?? null
+    );
+  }, [categoryId, overallBudget, categoryBudgets]);
+
+  function handleCategoryTargetChange(nextTarget: string) {
+    setCategoryId(nextTarget);
+    const match =
+      nextTarget === "overall"
+        ? overallBudget
+        : categoryBudgets.find((b) => b.category_id === nextTarget) ?? null;
+    if (match) {
+      setLimitAmount(String(match.limit_amount));
+      setThresholdPct(String(match.alert_threshold_pct));
+    } else {
+      setLimitAmount("");
+      setThresholdPct("80");
+    }
+  }
+
+  function handleSelectBudgetForEdit(item: BudgetItemProgress) {
+    setStatusMessage(null);
+    setErrorMessage(null);
+    setCategoryId(item.category_id ?? "overall");
+    setLimitAmount(String(item.limit_amount));
+    setThresholdPct(String(item.alert_threshold_pct));
+  }
 
   async function handleSaveBudget(e: React.FormEvent) {
     e.preventDefault();
@@ -177,7 +265,6 @@ export function BudgetsWorkspace({
     setIsSaving(false);
 
     if (res.success) {
-      setLimitAmount("");
       setStatusMessage(res.message ?? "Budget saved.");
       router.refresh();
     } else {
@@ -192,6 +279,7 @@ export function BudgetsWorkspace({
 
     const res = await deleteBudgetAction(id);
     setDeletingId(null);
+    setConfirmDeleteId(null);
 
     if (res.success) {
       setStatusMessage(res.message ?? "Budget removed.");
@@ -256,11 +344,19 @@ export function BudgetsWorkspace({
           <Card className="lg:col-span-5">
             <CardHeader>
               <CardTitle className="flex items-center gap-2">
-                <Plus className="size-4 text-emerald-600 dark:text-emerald-400" />
-                Set or Update Budget ({month})
+                {existingBudgetForTarget ? (
+                  <Pencil className="size-4 text-emerald-600 dark:text-emerald-400" />
+                ) : (
+                  <Plus className="size-4 text-emerald-600 dark:text-emerald-400" />
+                )}
+                {existingBudgetForTarget
+                  ? `Edit ${existingBudgetForTarget.category_name} (${month})`
+                  : `Set Monthly Budget (${month})`}
               </CardTitle>
               <CardDescription>
-                Choose Overall Monthly Budget or a specific expense category.
+                {existingBudgetForTarget
+                  ? `Already set at ${formatCurrency(existingBudgetForTarget.limit_amount, currency)}. Saving updates this existing budget instead of creating a duplicate.`
+                  : "Choose Overall Monthly Budget or a specific expense category."}
               </CardDescription>
             </CardHeader>
             <CardContent>
@@ -270,15 +366,24 @@ export function BudgetsWorkspace({
                   <select
                     id="budget-category"
                     value={categoryId}
-                    onChange={(e) => setCategoryId(e.target.value)}
+                    onChange={(e) => handleCategoryTargetChange(e.target.value)}
                     className={SELECT_CLASS}
                   >
-                    <option value="overall">Overall Monthly Budget</option>
-                    {expenseCategories.map((cat) => (
-                      <option key={cat.id} value={cat.id}>
-                        {cat.name}
-                      </option>
-                    ))}
+                    <option value="overall">
+                      {overallBudget
+                        ? "Overall Monthly Budget (Set)"
+                        : "Overall Monthly Budget"}
+                    </option>
+                    {expenseCategories.map((cat) => {
+                      const alreadySet = categoryBudgets.some(
+                        (b) => b.category_id === cat.id
+                      );
+                      return (
+                        <option key={cat.id} value={cat.id}>
+                          {alreadySet ? `${cat.name} (Set)` : cat.name}
+                        </option>
+                      );
+                    })}
                   </select>
                 </div>
 
@@ -292,7 +397,7 @@ export function BudgetsWorkspace({
                       min="1"
                       value={limitAmount}
                       onChange={(e) => setLimitAmount(e.target.value)}
-                      placeholder="1500.00"
+                      placeholder="e.g. 25000.00"
                       className="h-10"
                       required
                     />
@@ -318,7 +423,9 @@ export function BudgetsWorkspace({
                   className="h-10 w-full cursor-pointer gap-2 bg-emerald-600 text-white hover:bg-emerald-700 dark:bg-emerald-500 dark:text-slate-950"
                 >
                   {isSaving && <Loader2 className="size-4 animate-spin" />}
-                  Save monthly budget
+                  {existingBudgetForTarget
+                    ? "Update monthly budget"
+                    : "Save monthly budget"}
                 </Button>
               </form>
             </CardContent>
@@ -330,8 +437,13 @@ export function BudgetsWorkspace({
             <BudgetProgressCard
               item={overallBudget}
               currency={currency}
+              canEdit={canWrite}
               canDelete={canDelete}
-              onDelete={handleDelete}
+              onEdit={handleSelectBudgetForEdit}
+              onRequestDelete={setConfirmDeleteId}
+              confirmDeleteId={confirmDeleteId}
+              onCancelDelete={() => setConfirmDeleteId(null)}
+              onConfirmDelete={handleDelete}
               deletingId={deletingId}
             />
           ) : (
@@ -370,8 +482,13 @@ export function BudgetsWorkspace({
                   key={item.id}
                   item={item}
                   currency={currency}
+                  canEdit={canWrite}
                   canDelete={canDelete}
-                  onDelete={handleDelete}
+                  onEdit={handleSelectBudgetForEdit}
+                  onRequestDelete={setConfirmDeleteId}
+                  confirmDeleteId={confirmDeleteId}
+                  onCancelDelete={() => setConfirmDeleteId(null)}
+                  onConfirmDelete={handleDelete}
                   deletingId={deletingId}
                 />
               ))}

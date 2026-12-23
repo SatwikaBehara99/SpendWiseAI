@@ -4,6 +4,8 @@ import { resolveApiAuthContext } from "@/lib/supabase/api-auth";
 import { resolveWorkspaceCurrency } from "@/lib/utils";
 import {
   aggregateExpensesByCategory,
+  getLocalIsoDate,
+  localCalendarAsUtcDate,
   normalizeTransactions,
   parseAmount,
   type RawDashboardTransactionRow,
@@ -56,45 +58,67 @@ export async function POST(request: NextRequest) {
     return NextResponse.json(
       {
         error:
-          "Google Gemini API key is not configured yet. Set GEMINI_API_KEY in .env.local and restart the server to generate AI insights.",
+          "Google Gemini API key is not configured on the backend server. Configure GEMINI_API_KEY in server environment variables to enable AI insights.",
       },
       { status: 503 }
     );
   }
 
-  const end = new Date();
-  const start = new Date(
-    end.getTime() - parsedBody.data.periodDays * 24 * 60 * 60 * 1000
+  const endIst = localCalendarAsUtcDate();
+  const startIst = new Date(
+    endIst.getTime() - parsedBody.data.periodDays * 24 * 60 * 60 * 1000
   );
-  const periodStart = start.toISOString().slice(0, 10);
-  const periodEnd = end.toISOString().slice(0, 10);
+  const periodStart = getLocalIsoDate(startIst);
+  const periodEnd = getLocalIsoDate(endIst);
 
-  const [txRes, billsRes] = await Promise.all([
-    auth.supabase
+  const AI_TX_BATCH_SIZE = 1000;
+  const AI_TX_MAX_BATCHES = 20;
+  const rawTxRows: RawDashboardTransactionRow[] = [];
+  let txLoadError: unknown = null;
+
+  const billsPromise = auth.supabase
+    .from("bills_subscriptions")
+    .select("amount, frequency, status")
+    .eq("workspace_id", auth.activeWorkspace.id)
+    .eq("status", "active");
+
+  for (let batch = 0; batch < AI_TX_MAX_BATCHES; batch += 1) {
+    const from = batch * AI_TX_BATCH_SIZE;
+    const to = from + AI_TX_BATCH_SIZE - 1;
+    const txRes = await auth.supabase
       .from("transactions")
       .select(
         "id, type, amount, currency, description, merchant, transaction_date, payment_method, category:categories(id, name, color, icon)"
       )
       .eq("workspace_id", auth.activeWorkspace.id)
       .gte("transaction_date", periodStart)
-      .lte("transaction_date", periodEnd),
-    auth.supabase
-      .from("bills_subscriptions")
-      .select("amount, frequency, status")
-      .eq("workspace_id", auth.activeWorkspace.id)
-      .eq("status", "active"),
-  ]);
+      .lte("transaction_date", periodEnd)
+      .order("transaction_date", { ascending: false })
+      .order("id", { ascending: false })
+      .range(from, to);
 
-  if (txRes.error) {
+    if (txRes.error) {
+      txLoadError = txRes.error;
+      break;
+    }
+
+    const chunk = (txRes.data ?? []) as unknown as RawDashboardTransactionRow[];
+    rawTxRows.push(...chunk);
+    if (chunk.length < AI_TX_BATCH_SIZE) {
+      break;
+    }
+  }
+
+  const billsRes = await billsPromise;
+
+  if (txLoadError) {
     return NextResponse.json(
       { error: "Unable to read workspace transactions for analysis." },
       { status: 500 }
     );
   }
 
-  const normalized = normalizeTransactions(
-    (txRes.data ?? []) as unknown as RawDashboardTransactionRow[]
-  );
+  const normalized = normalizeTransactions(rawTxRows);
 
   // Reject empty-period requests before reserving quota so failed pre-checks never burn usage.
   if (normalized.length === 0) {

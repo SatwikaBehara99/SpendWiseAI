@@ -34,7 +34,11 @@ import {
   transactionSchema,
   type TransactionFormValues,
 } from "@shared/lib/validations/transaction";
-import { categorySchema, budgetSchema } from "@shared/lib/validations/category-budget";
+import {
+  categorySchema,
+  categoryUpdateSchema,
+  budgetSchema,
+} from "@shared/lib/validations/category-budget";
 import { billSchema, type BillInput } from "@shared/lib/validations/bill";
 import type {
   AiInsightRow,
@@ -55,6 +59,7 @@ export interface MobileCategoryOption {
   icon: string;
   color: string;
   is_system: boolean;
+  is_archived: boolean;
 }
 
 export interface MobileTransactionItem {
@@ -131,18 +136,41 @@ export async function fetchWorkspaceCategories(
   workspaceId: string
 ): Promise<MobileCategoryOption[]> {
   const supabase = getSupabaseClient();
-  const { data, error } = await supabase
+  const primary = await supabase
     .from("categories")
-    .select("id, name, type, icon, color, is_system")
+    .select("id, name, type, icon, color, is_system, is_archived")
     .or(`is_system.eq.true,workspace_id.eq.${workspaceId}`)
     .order("type", { ascending: true })
     .order("name", { ascending: true });
 
-  if (error) {
-    throw new Error("Unable to load categories.");
+  if (!primary.error) {
+    return ((primary.data ?? []) as Array<Omit<MobileCategoryOption, "is_archived"> & { is_archived?: boolean }>).map(
+      (c) => ({ ...c, is_archived: Boolean(c.is_archived) })
+    );
   }
 
-  return (data ?? []) as MobileCategoryOption[];
+  // Backward-compatible fallback if migration 0005_categories_archive.sql is not yet applied
+  if (
+    primary.error.code === "42703" ||
+    primary.error.message.toLowerCase().includes("is_archived")
+  ) {
+    const fallback = await supabase
+      .from("categories")
+      .select("id, name, type, icon, color, is_system")
+      .or(`is_system.eq.true,workspace_id.eq.${workspaceId}`)
+      .order("type", { ascending: true })
+      .order("name", { ascending: true });
+
+    if (fallback.error) {
+      throw new Error("Unable to load categories.");
+    }
+
+    return ((fallback.data ?? []) as Array<Omit<MobileCategoryOption, "is_archived">>).map(
+      (c) => ({ ...c, is_archived: false })
+    );
+  }
+
+  throw new Error("Unable to load categories.");
 }
 
 export async function createCustomCategory(params: {
@@ -151,15 +179,29 @@ export async function createCustomCategory(params: {
   name: string;
   type: "income" | "expense";
   color: string;
+  icon?: string;
 }): Promise<void> {
   const parsed = categorySchema.safeParse({
     name: params.name,
     type: params.type,
     color: params.color,
-    icon: "tag",
+    icon: params.icon ?? "tag",
   });
   if (!parsed.success) {
     throw new Error(parsed.error.issues[0]?.message ?? "Invalid category.");
+  }
+
+  const existing = await fetchWorkspaceCategories(params.workspaceId);
+  const normalizedName = parsed.data.name.trim().toLowerCase();
+  const duplicate = existing.find(
+    (c) =>
+      c.type === parsed.data.type &&
+      c.name.trim().toLowerCase() === normalizedName
+  );
+  if (duplicate) {
+    throw new Error(
+      `A ${parsed.data.type} category named "${duplicate.name}" already exists.`
+    );
   }
 
   const supabase = getSupabaseClient();
@@ -174,7 +216,89 @@ export async function createCustomCategory(params: {
   });
 
   if (error) {
+    if (error.code === "23505") {
+      throw new Error(
+        `A ${parsed.data.type} category with this name already exists.`
+      );
+    }
     throw new Error("Could not create category.");
+  }
+}
+
+export async function updateCustomCategory(params: {
+  workspaceId: string;
+  categoryId: string;
+  type: "income" | "expense";
+  name: string;
+  color: string;
+  icon: string;
+}): Promise<void> {
+  const parsed = categoryUpdateSchema.safeParse({
+    name: params.name,
+    color: params.color,
+    icon: params.icon,
+  });
+  if (!parsed.success) {
+    throw new Error(parsed.error.issues[0]?.message ?? "Invalid category.");
+  }
+
+  const existing = await fetchWorkspaceCategories(params.workspaceId);
+  const normalizedName = parsed.data.name.trim().toLowerCase();
+  const duplicate = existing.find(
+    (c) =>
+      c.id !== params.categoryId &&
+      c.type === params.type &&
+      c.name.trim().toLowerCase() === normalizedName
+  );
+  if (duplicate) {
+    throw new Error(
+      `Another ${params.type} category named "${duplicate.name}" already exists.`
+    );
+  }
+
+  const supabase = getSupabaseClient();
+  const { error } = await supabase
+    .from("categories")
+    .update({
+      name: parsed.data.name,
+      color: parsed.data.color,
+      icon: parsed.data.icon,
+    })
+    .eq("id", params.categoryId)
+    .eq("workspace_id", params.workspaceId)
+    .eq("is_system", false);
+
+  if (error) {
+    if (error.code === "23505") {
+      throw new Error("A category with this name already exists.");
+    }
+    throw new Error("Could not update custom category.");
+  }
+}
+
+export async function archiveCustomCategory(
+  workspaceId: string,
+  categoryId: string,
+  isArchived: boolean
+): Promise<void> {
+  const supabase = getSupabaseClient();
+  const { error } = await supabase
+    .from("categories")
+    .update({ is_archived: isArchived })
+    .eq("id", categoryId)
+    .eq("workspace_id", workspaceId)
+    .eq("is_system", false);
+
+  if (error) {
+    if (
+      error.code === "42703" ||
+      error.message.toLowerCase().includes("is_archived")
+    ) {
+      throw new Error(
+        "Category archiving requires database migration 0005_categories_archive.sql."
+      );
+    }
+    throw new Error("Could not update archive status for this category.");
   }
 }
 
@@ -183,6 +307,37 @@ export async function deleteCustomCategory(
   categoryId: string
 ): Promise<void> {
   const supabase = getSupabaseClient();
+  const [txRes, budgetRes, billRes] = await Promise.all([
+    supabase
+      .from("transactions")
+      .select("id", { count: "exact", head: true })
+      .eq("workspace_id", workspaceId)
+      .eq("category_id", categoryId),
+    supabase
+      .from("budgets")
+      .select("id", { count: "exact", head: true })
+      .eq("workspace_id", workspaceId)
+      .eq("category_id", categoryId),
+    supabase
+      .from("bills_subscriptions")
+      .select("id", { count: "exact", head: true })
+      .eq("workspace_id", workspaceId)
+      .eq("category_id", categoryId),
+  ]);
+
+  if (txRes.error || budgetRes.error || billRes.error) {
+    throw new Error("Unable to verify whether this category is in use.");
+  }
+
+  const txCount = txRes.count ?? 0;
+  const budgetCount = budgetRes.count ?? 0;
+  const billCount = billRes.count ?? 0;
+  if (txCount + budgetCount + billCount > 0) {
+    throw new Error(
+      `This category is in use (${txCount} transactions, ${budgetCount} budgets, ${billCount} bills). Archive it instead to preserve historical records.`
+    );
+  }
+
   const { error } = await supabase
     .from("categories")
     .delete()
@@ -415,6 +570,71 @@ export async function createReceiptSignedUrl(
   return data.signedUrl;
 }
 
+export interface CalendarDayMarker {
+  income: number;
+  expenses: number;
+  count: number;
+}
+
+export async function fetchMonthTransactionMarkers(
+  workspaceId: string,
+  monthPrefix: string
+): Promise<Record<string, CalendarDayMarker>> {
+  const supabase = getSupabaseClient();
+  const { monthDate, nextMonthDate } = getMonthDateBounds(monthPrefix);
+  const seenIds = new Set<string>();
+  const markers: Record<string, CalendarDayMarker> = {};
+
+  for (let batch = 0; batch < FULL_FETCH_MAX_BATCHES; batch += 1) {
+    const offset = batch * FULL_FETCH_BATCH_SIZE;
+    const to = offset + FULL_FETCH_BATCH_SIZE - 1;
+    const { data, error } = await supabase
+      .from("transactions")
+      .select("id, transaction_date, type, amount")
+      .eq("workspace_id", workspaceId)
+      .gte("transaction_date", monthDate)
+      .lt("transaction_date", nextMonthDate)
+      .order("transaction_date", { ascending: false })
+      .order("id", { ascending: false })
+      .range(offset, to);
+
+    if (error) {
+      throw new Error("Unable to load monthly calendar markers.");
+    }
+
+    const rows = (data ?? []) as Array<{
+      id: string;
+      transaction_date: string;
+      type: "income" | "expense";
+      amount: number | string;
+    }>;
+
+    for (const row of rows) {
+      if (row.id) {
+        if (seenIds.has(row.id)) continue;
+        seenIds.add(row.id);
+      }
+      const amt = parseAmount(row.amount);
+      if (amt <= 0) continue;
+      const entry =
+        markers[row.transaction_date] ?? { income: 0, expenses: 0, count: 0 };
+      entry.count += 1;
+      if (row.type === "income") {
+        entry.income = Math.round((entry.income + amt) * 100) / 100;
+      } else {
+        entry.expenses = Math.round((entry.expenses + amt) * 100) / 100;
+      }
+      markers[row.transaction_date] = entry;
+    }
+
+    if (rows.length < FULL_FETCH_BATCH_SIZE) {
+      break;
+    }
+  }
+
+  return markers;
+}
+
 export async function fetchWorkspaceBudgets(
   workspaceId: string,
   monthPrefix: string
@@ -426,30 +646,51 @@ export async function fetchWorkspaceBudgets(
   const supabase = getSupabaseClient();
   const { monthDate, nextMonthDate } = getMonthDateBounds(monthPrefix);
 
-  const [budgetsRes, txRes] = await Promise.all([
-    supabase
-      .from("budgets")
-      .select(
-        "id, category_id, month, limit_amount, alert_threshold_pct, category:categories(id, name, color)"
-      )
-      .eq("workspace_id", workspaceId)
-      .eq("month", monthDate),
-    supabase
+  const budgetsPromise = supabase
+    .from("budgets")
+    .select(
+      "id, category_id, month, limit_amount, alert_threshold_pct, category:categories(id, name, color)"
+    )
+    .eq("workspace_id", workspaceId)
+    .eq("month", monthDate);
+
+  const txRows: BudgetExpenseTxInput[] = [];
+  let txErr: unknown = null;
+
+  for (let batch = 0; batch < FULL_FETCH_MAX_BATCHES; batch += 1) {
+    const offset = batch * FULL_FETCH_BATCH_SIZE;
+    const to = offset + FULL_FETCH_BATCH_SIZE - 1;
+    const txRes = await supabase
       .from("transactions")
       .select("category_id, amount")
       .eq("workspace_id", workspaceId)
       .eq("type", "expense")
       .gte("transaction_date", monthDate)
-      .lt("transaction_date", nextMonthDate),
-  ]);
+      .lt("transaction_date", nextMonthDate)
+      .order("transaction_date", { ascending: false })
+      .order("id", { ascending: false })
+      .range(offset, to);
 
-  if (budgetsRes.error || txRes.error) {
+    if (txRes.error) {
+      txErr = txRes.error;
+      break;
+    }
+    const chunk = (txRes.data ?? []) as BudgetExpenseTxInput[];
+    txRows.push(...chunk);
+    if (chunk.length < FULL_FETCH_BATCH_SIZE) {
+      break;
+    }
+  }
+
+  const budgetsRes = await budgetsPromise;
+
+  if (budgetsRes.error || txErr) {
     throw new Error("Unable to load monthly budgets.");
   }
 
   return computeBudgetProgressList(
     (budgetsRes.data ?? []) as unknown as BudgetRowInput[],
-    (txRes.data ?? []) as BudgetExpenseTxInput[]
+    txRows
   );
 }
 
@@ -460,7 +701,7 @@ export async function upsertWorkspaceBudget(params: {
   month: string;
   limitAmount: number;
   alertThresholdPct: number;
-}): Promise<void> {
+}): Promise<{ updated: boolean }> {
   const parsed = budgetSchema.safeParse({
     categoryId: params.categoryId,
     month: params.month,
@@ -493,9 +734,10 @@ export async function upsertWorkspaceBudget(params: {
         limit_amount: parsed.data.limitAmount,
         alert_threshold_pct: parsed.data.alertThresholdPct,
       })
-      .eq("id", existing.id);
+      .eq("id", existing.id)
+      .eq("workspace_id", params.workspaceId);
     if (error) throw new Error("Unable to update budget.");
-    return;
+    return { updated: true };
   }
 
   const { error } = await supabase.from("budgets").insert({
@@ -506,7 +748,15 @@ export async function upsertWorkspaceBudget(params: {
     alert_threshold_pct: parsed.data.alertThresholdPct,
     created_by: params.userId,
   });
-  if (error) throw new Error("Unable to save budget.");
+  if (error) {
+    if (error.code === "23505") {
+      throw new Error(
+        "A budget for this target and month already exists. Edit the existing budget instead."
+      );
+    }
+    throw new Error("Unable to save budget.");
+  }
+  return { updated: false };
 }
 
 export async function deleteWorkspaceBudget(
@@ -542,9 +792,9 @@ export async function fetchWorkspaceBills(workspaceId: string): Promise<{
     throw new Error("Unable to load bills.");
   }
 
-  const in7Days = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000)
-    .toISOString()
-    .slice(0, 10);
+  const in7Days = getLocalIsoDate(
+    new Date(Date.now() + 7 * 24 * 60 * 60 * 1000)
+  );
 
   let monthlyEstimate = 0;
   let dueSoonCount = 0;

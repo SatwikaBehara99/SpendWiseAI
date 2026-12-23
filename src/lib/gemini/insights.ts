@@ -25,14 +25,39 @@ export {
 export type { GeminiErrorCategory, SpendingSnapshotForAI };
 
 const insightOutputSchema = z.object({
-  summary: z.string().min(10).max(1200),
+  summary: z
+    .string()
+    .trim()
+    .min(10)
+    .transform((s) => s.slice(0, 1200)),
   recommendations: z
     .array(
       z.object({
-        title: z.string().min(3).max(120),
-        detail: z.string().min(10).max(500),
-        potential_monthly_savings: z.number().nonnegative().optional(),
-        priority: z.enum(["high", "medium", "low"]),
+        title: z
+          .string()
+          .trim()
+          .min(3)
+          .transform((s) => s.slice(0, 120)),
+        detail: z
+          .string()
+          .trim()
+          .min(10)
+          .transform((s) => s.slice(0, 650)),
+        potential_monthly_savings: z
+          .number()
+          .nonnegative()
+          .nullable()
+          .optional()
+          .transform((v) =>
+            typeof v === "number" && Number.isFinite(v)
+              ? Math.round(v * 100) / 100
+              : undefined
+          ),
+        priority: z.preprocess(
+          (val) =>
+            typeof val === "string" ? val.trim().toLowerCase() : val,
+          z.enum(["high", "medium", "low"])
+        ),
       })
     )
     .min(1)

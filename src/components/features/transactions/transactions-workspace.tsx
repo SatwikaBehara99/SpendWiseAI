@@ -6,6 +6,7 @@ import {
   AlertCircle,
   ArrowDownLeft,
   ArrowUpRight,
+  CalendarDays,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
@@ -20,9 +21,11 @@ import {
   X,
 } from "lucide-react";
 import { getReceiptSignedUrlAction } from "@/lib/finance/actions";
+import { getLocalIsoDate, getLocalMonthKey } from "@/lib/finance/summary";
 import type {
   PaginatedTransactionsResult,
   TransactionListItem,
+  WebCalendarDayMarker,
   WorkspaceCategoryOption,
 } from "@/lib/finance/transactions";
 import {
@@ -42,11 +45,53 @@ interface TransactionsWorkspaceProps {
   result: PaginatedTransactionsResult;
   categories: WorkspaceCategoryOption[];
   filters: TransactionFilters;
+  calendarMonth: string;
+  dayMarkers: Record<string, WebCalendarDayMarker>;
+  defaultCalendarOpen?: boolean;
   currency: string;
   workspaceId: string;
   currentUserId: string;
   workspaceRole: WorkspaceRole;
   loadError: string | null;
+}
+
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
+
+function shiftMonthKey(monthKey: string, delta: number): string {
+  const [y, m] = monthKey.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1 + delta, 1)).toISOString().slice(0, 7);
+}
+
+function shiftIsoDay(isoDay: string, delta: number): string {
+  const [y, m, d] = isoDay.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d + delta)).toISOString().slice(0, 10);
+}
+
+function buildWebCalendarCells(monthKey: string): {
+  title: string;
+  cells: Array<{ day: number; iso: string } | null>;
+} {
+  const [yStr, mStr] = monthKey.split("-");
+  const year = Number(yStr);
+  const monthIdx = Number(mStr) - 1;
+  const first = new Date(Date.UTC(year, monthIdx, 1, 12, 0, 0));
+  const days = new Date(Date.UTC(year, monthIdx + 1, 0, 12, 0, 0)).getUTCDate();
+  const lead = first.getUTCDay();
+  const title = new Intl.DateTimeFormat("en-IN", {
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(first);
+  const cells: Array<{ day: number; iso: string } | null> = [];
+  for (let i = 0; i < lead; i += 1) cells.push(null);
+  for (let d = 1; d <= days; d += 1) {
+    cells.push({
+      day: d,
+      iso: `${year}-${String(monthIdx + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}`,
+    });
+  }
+  while (cells.length % 7 !== 0) cells.push(null);
+  return { title, cells };
 }
 
 const FILTER_SELECT_CLASS =
@@ -58,7 +103,10 @@ function getPaymentMethodLabel(value: string | null): string {
   return match ? match.label : value;
 }
 
-function buildFilterUrl(next: TransactionFilters): string {
+function buildFilterUrl(
+  next: TransactionFilters,
+  opts?: { month?: string; cal?: boolean }
+): string {
   const params = new URLSearchParams();
   if (next.q.trim()) params.set("q", next.q.trim());
   if (next.type !== "all") params.set("type", next.type);
@@ -66,6 +114,8 @@ function buildFilterUrl(next: TransactionFilters): string {
   if (next.from) params.set("from", next.from);
   if (next.to) params.set("to", next.to);
   if (next.page > 1) params.set("page", String(next.page));
+  if (opts?.month) params.set("month", opts.month);
+  if (opts?.cal) params.set("cal", "1");
 
   const query = params.toString();
   return query ? `/transactions?${query}` : "/transactions";
@@ -75,6 +125,9 @@ export function TransactionsWorkspace({
   result,
   categories,
   filters,
+  calendarMonth,
+  dayMarkers,
+  defaultCalendarOpen = false,
   currency,
   workspaceId,
   currentUserId,
@@ -89,6 +142,10 @@ export function TransactionsWorkspace({
   const [categoryInput, setCategoryInput] = React.useState(filters.categoryId);
   const [fromInput, setFromInput] = React.useState(filters.from);
   const [toInput, setToInput] = React.useState(filters.to);
+  const [calendarOpen, setCalendarOpen] = React.useState(defaultCalendarOpen);
+  const [defaultNewDate, setDefaultNewDate] = React.useState<string | undefined>(
+    undefined
+  );
 
   const [formOpen, setFormOpen] = React.useState(false);
   const [editingTx, setEditingTx] = React.useState<TransactionListItem | null>(
@@ -124,11 +181,41 @@ export function TransactionsWorkspace({
     return categories.filter((c) => c.type === typeInput);
   }, [categories, typeInput]);
 
-  function navigateWithFilters(next: TransactionFilters) {
+  function navigateWithFilters(
+    next: TransactionFilters,
+    opts?: { month?: string; cal?: boolean }
+  ) {
     startTransition(() => {
-      router.push(buildFilterUrl(next));
+      router.push(buildFilterUrl(next, opts));
     });
   }
+
+  function handleSelectSingleDate(isoDate: string) {
+    setFromInput(isoDate);
+    setToInput(isoDate);
+    navigateWithFilters(
+      {
+        q: searchInput.trim(),
+        type: typeInput,
+        categoryId: categoryInput,
+        from: isoDate,
+        to: isoDate,
+        page: 1,
+      },
+      { month: isoDate.slice(0, 7), cal: true }
+    );
+  }
+
+  const todayIso = getLocalIsoDate();
+  const singleSelectedDate =
+    filters.from && filters.from === filters.to ? filters.from : null;
+  const selectedDayMarker = singleSelectedDate
+    ? dayMarkers[singleSelectedDate] ?? { income: 0, expenses: 0, count: 0 }
+    : null;
+  const { title: calendarTitle, cells: calendarCells } = React.useMemo(
+    () => buildWebCalendarCells(calendarMonth),
+    [calendarMonth]
+  );
 
   function handleApplyFilters(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -158,13 +245,15 @@ export function TransactionsWorkspace({
     });
   }
 
-  function handleOpenCreate() {
+  function handleOpenCreate(presetDate?: string) {
     setEditingTx(null);
+    setDefaultNewDate(presetDate);
     setFormOpen(true);
   }
 
   function handleOpenEdit(tx: TransactionListItem) {
     setEditingTx(tx);
+    setDefaultNewDate(undefined);
     setFormOpen(true);
   }
 
@@ -196,17 +285,215 @@ export function TransactionsWorkspace({
           </p>
         </div>
 
-        {canCreate && (
+        <div className="flex flex-wrap items-center gap-2">
           <Button
             type="button"
-            onClick={handleOpenCreate}
-            className="h-10 cursor-pointer gap-2 bg-emerald-600 text-white hover:bg-emerald-700 dark:bg-emerald-500 dark:text-slate-950 dark:hover:bg-emerald-400"
+            variant={calendarOpen ? "secondary" : "outline"}
+            onClick={() => setCalendarOpen((prev) => !prev)}
+            className="h-10 cursor-pointer gap-2"
           >
-            <Plus className="size-4" />
-            Add transaction
+            <CalendarDays className="size-4" />
+            {calendarOpen ? "Hide Calendar" : "Calendar History"}
           </Button>
-        )}
+          {canCreate && (
+            <Button
+              type="button"
+              onClick={() => handleOpenCreate(singleSelectedDate ?? undefined)}
+              className="h-10 cursor-pointer gap-2 bg-emerald-600 text-white hover:bg-emerald-700 dark:bg-emerald-500 dark:text-slate-950 dark:hover:bg-emerald-400"
+            >
+              <Plus className="size-4" />
+              Add transaction
+            </Button>
+          )}
+        </div>
       </div>
+
+      {calendarOpen && (
+        <Card>
+          <CardHeader className="flex flex-row items-center justify-between gap-3 pb-3">
+            <div className="flex items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="icon-sm"
+                onClick={() =>
+                  navigateWithFilters(
+                    { ...filters, page: 1 },
+                    { month: shiftMonthKey(calendarMonth, -1), cal: true }
+                  )
+                }
+                aria-label="Previous calendar month"
+              >
+                <ChevronLeft className="size-4" />
+              </Button>
+              <span className="min-w-36 text-center text-sm font-semibold">
+                {calendarTitle}
+              </span>
+              <Button
+                type="button"
+                variant="outline"
+                size="icon-sm"
+                onClick={() =>
+                  navigateWithFilters(
+                    { ...filters, page: 1 },
+                    { month: shiftMonthKey(calendarMonth, 1), cal: true }
+                  )
+                }
+                aria-label="Next calendar month"
+              >
+                <ChevronRight className="size-4" />
+              </Button>
+            </div>
+            <div className="flex items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => handleSelectSingleDate(todayIso)}
+              >
+                Today (IST)
+              </Button>
+              {singleSelectedDate && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() =>
+                    navigateWithFilters(
+                      { ...filters, from: "", to: "", page: 1 },
+                      { month: getLocalMonthKey(), cal: true }
+                    )
+                  }
+                >
+                  All Month
+                </Button>
+              )}
+            </div>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <div className="grid grid-cols-7 gap-1 text-center text-[11px] font-medium text-muted-foreground">
+              {WEEKDAYS.map((wd) => (
+                <div key={wd} className="py-1">
+                  {wd}
+                </div>
+              ))}
+            </div>
+            <div className="grid grid-cols-7 gap-1.5">
+              {calendarCells.map((cell, idx) => {
+                if (!cell) {
+                  return <div key={`blank-${idx}`} className="h-12" />;
+                }
+                const marker = dayMarkers[cell.iso];
+                const selected = singleSelectedDate === cell.iso;
+                const isToday = cell.iso === todayIso;
+                return (
+                  <button
+                    key={cell.iso}
+                    type="button"
+                    onClick={() => handleSelectSingleDate(cell.iso)}
+                    className={`flex h-12 cursor-pointer flex-col items-center justify-center rounded-lg border text-xs transition-colors ${
+                      selected
+                        ? "border-emerald-600 bg-emerald-600 font-semibold text-white dark:bg-emerald-500 dark:text-slate-950"
+                        : marker
+                          ? "border-border bg-muted/40 font-medium hover:bg-muted"
+                          : "border-transparent hover:bg-muted/30"
+                    } ${isToday && !selected ? "ring-1 ring-emerald-500" : ""}`}
+                  >
+                    <span>{cell.day}</span>
+                    {marker && (
+                      <span className="mt-0.5 flex items-center gap-1">
+                        {marker.income > 0 && (
+                          <span
+                            className={`size-1.5 rounded-full ${
+                              selected ? "bg-white dark:bg-slate-950" : "bg-emerald-500"
+                            }`}
+                          />
+                        )}
+                        {marker.expenses > 0 && (
+                          <span
+                            className={`size-1.5 rounded-full ${
+                              selected ? "bg-white dark:bg-slate-950" : "bg-rose-500"
+                            }`}
+                          />
+                        )}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            {singleSelectedDate && selectedDayMarker && (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/70 bg-muted/30 p-3 text-sm">
+                <div className="flex items-center gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="icon-sm"
+                    onClick={() =>
+                      handleSelectSingleDate(shiftIsoDay(singleSelectedDate, -1))
+                    }
+                    aria-label="Previous day"
+                  >
+                    <ChevronLeft className="size-4" />
+                  </Button>
+                  <div>
+                    <p className="font-semibold">
+                      {formatShortDate(singleSelectedDate)}
+                    </p>
+                    <p className="text-xs text-muted-foreground">
+                      {selectedDayMarker.count}{" "}
+                      {selectedDayMarker.count === 1 ? "entry" : "entries"} recorded
+                    </p>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="icon-sm"
+                    onClick={() =>
+                      handleSelectSingleDate(shiftIsoDay(singleSelectedDate, 1))
+                    }
+                    aria-label="Next day"
+                  >
+                    <ChevronRight className="size-4" />
+                  </Button>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-4 text-xs font-semibold tabular-nums">
+                  <span className="text-emerald-600 dark:text-emerald-400">
+                    +{formatCurrency(selectedDayMarker.income, currency)}
+                  </span>
+                  <span className="text-rose-600 dark:text-rose-400">
+                    -{formatCurrency(selectedDayMarker.expenses, currency)}
+                  </span>
+                  <span>
+                    Net:{" "}
+                    {formatCurrency(
+                      Math.round(
+                        (selectedDayMarker.income -
+                          selectedDayMarker.expenses) *
+                          100
+                      ) / 100,
+                      currency
+                    )}
+                  </span>
+                  {canCreate && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => handleOpenCreate(singleSelectedDate)}
+                    >
+                      <Plus className="mr-1 size-3.5" />
+                      Add on date
+                    </Button>
+                  )}
+                </div>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      )}
 
       {statusMessage && (
         <div
@@ -388,7 +675,7 @@ export function TransactionsWorkspace({
                     <Button
                       type="button"
                       size="sm"
-                      onClick={handleOpenCreate}
+                      onClick={() => handleOpenCreate(singleSelectedDate ?? undefined)}
                       className="cursor-pointer gap-1.5 bg-emerald-600 text-white hover:bg-emerald-700 dark:bg-emerald-500 dark:text-slate-950"
                     >
                       <Plus className="size-4" />
@@ -679,6 +966,7 @@ export function TransactionsWorkspace({
         open={formOpen}
         onOpenChange={setFormOpen}
         transaction={editingTx}
+        defaultDate={defaultNewDate}
         categories={categories}
         currency={currency}
         workspaceId={workspaceId}

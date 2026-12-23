@@ -7,7 +7,10 @@ import { getAuthenticatedWorkspaceContext } from "@/lib/auth/workspace";
 import {
   getPaginatedTransactions,
   getWorkspaceCategories,
+  getWorkspaceMonthDayMarkers,
 } from "@/lib/finance/transactions";
+import { getLocalMonthKey } from "@/lib/finance/summary";
+import { monthParamSchema } from "@/lib/validations/category-budget";
 import { transactionFilterSchema } from "@/lib/validations/transaction";
 import { TransactionsWorkspace } from "@/components/features/transactions/transactions-workspace";
 import { TransactionsSkeleton } from "@/components/features/transactions/transactions-skeleton";
@@ -70,9 +73,21 @@ async function TransactionsContent({
     page: getSingleParam(rawSearchParams, "page"),
   });
 
-  const [categoriesResult, transactionsResult] = await Promise.all([
+  const rawMonth = getSingleParam(rawSearchParams, "month");
+  const fallbackMonth =
+    filters.from && /^\d{4}-\d{2}/.test(filters.from)
+      ? filters.from.slice(0, 7)
+      : getLocalMonthKey();
+  const calendarMonth = monthParamSchema.parse(rawMonth ?? fallbackMonth);
+  const showCalendarDefault =
+    getSingleParam(rawSearchParams, "cal") === "1" ||
+    Boolean(rawMonth) ||
+    Boolean(filters.from && filters.from === filters.to);
+
+  const [categoriesResult, transactionsResult, dayMarkers] = await Promise.all([
     getWorkspaceCategories(activeWorkspace.id),
     getPaginatedTransactions(activeWorkspace.id, filters),
+    getWorkspaceMonthDayMarkers(activeWorkspace.id, calendarMonth),
   ]);
 
   const currency = resolveWorkspaceCurrency(
@@ -82,10 +97,13 @@ async function TransactionsContent({
 
   return (
     <TransactionsWorkspace
-      key={`${filters.q}|${filters.type}|${filters.categoryId}|${filters.from}|${filters.to}|${transactionsResult.page}`}
+      key={`${filters.q}|${filters.type}|${filters.categoryId}|${filters.from}|${filters.to}|${transactionsResult.page}|${calendarMonth}`}
       result={transactionsResult}
       categories={categoriesResult.categories}
       filters={{ ...filters, page: transactionsResult.page }}
+      calendarMonth={calendarMonth}
+      dayMarkers={dayMarkers}
+      defaultCalendarOpen={showCalendarDefault}
       currency={currency}
       workspaceId={activeWorkspace.id}
       currentUserId={user.id}

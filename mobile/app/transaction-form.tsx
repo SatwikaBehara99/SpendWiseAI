@@ -86,8 +86,11 @@ export default function TransactionFormScreen() {
   }, [activeWorkspace]);
 
   const filteredCategories = React.useMemo(
-    () => categories.filter((c) => c.type === type),
-    [categories, type]
+    () =>
+      categories.filter(
+        (c) => c.type === type && (!c.is_archived || c.id === categoryId)
+      ),
+    [categories, type, categoryId]
   );
 
   async function pickReceipt(fromCamera: boolean) {
@@ -245,6 +248,57 @@ export default function TransactionFormScreen() {
           onChangeText={setTransactionDate}
           placeholder="2026-12-15"
         />
+        <View style={{ flexDirection: "row", gap: 8 }}>
+          <Pressable
+            onPress={() => {
+              const base = /^\d{4}-\d{2}-\d{2}$/.test(transactionDate)
+                ? transactionDate
+                : getLocalIsoDate();
+              const [y, m, d] = base.split("-").map(Number);
+              setTransactionDate(
+                new Date(Date.UTC(y, m - 1, d - 1)).toISOString().slice(0, 10)
+              );
+            }}
+            style={[
+              styles.chip,
+              { backgroundColor: theme.surfaceMuted },
+            ]}
+          >
+            <Text style={{ fontSize: 11, fontWeight: "600", color: theme.text }}>
+              -1 Day
+            </Text>
+          </Pressable>
+          <Pressable
+            onPress={() => setTransactionDate(getLocalIsoDate())}
+            style={[
+              styles.chip,
+              { backgroundColor: theme.surfaceMuted },
+            ]}
+          >
+            <Text style={{ fontSize: 11, fontWeight: "600", color: theme.text }}>
+              Today (IST)
+            </Text>
+          </Pressable>
+          <Pressable
+            onPress={() => {
+              const base = /^\d{4}-\d{2}-\d{2}$/.test(transactionDate)
+                ? transactionDate
+                : getLocalIsoDate();
+              const [y, m, d] = base.split("-").map(Number);
+              setTransactionDate(
+                new Date(Date.UTC(y, m - 1, d + 1)).toISOString().slice(0, 10)
+              );
+            }}
+            style={[
+              styles.chip,
+              { backgroundColor: theme.surfaceMuted },
+            ]}
+          >
+            <Text style={{ fontSize: 11, fontWeight: "600", color: theme.text }}>
+              +1 Day
+            </Text>
+          </Pressable>
+        </View>
 
         <Text style={[styles.subLabel, { color: theme.text }]}>Category</Text>
         <ScrollView horizontal showsHorizontalScrollIndicator={false}>

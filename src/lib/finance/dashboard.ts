@@ -2,6 +2,7 @@ import { cache } from "react";
 import { createClient } from "@/lib/supabase/server";
 import {
   buildFinancialDashboardSummary,
+  localCalendarAsUtcDate,
   type FinancialDashboardSummary,
   type RawDashboardTransactionRow,
 } from "@/lib/finance/summary";
@@ -76,7 +77,7 @@ export const getWorkspaceDashboardData = cache(
     }
 
     return {
-      summary: buildFinancialDashboardSummary(txRes.rows),
+      summary: buildFinancialDashboardSummary(txRes.rows, localCalendarAsUtcDate()),
       systemCategoryCount: catCountRes.count ?? 0,
       error: null,
     };

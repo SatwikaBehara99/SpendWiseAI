@@ -20,11 +20,60 @@ async function getAccessToken(): Promise<string> {
     error,
   } = await supabase.auth.getSession();
 
-  if (error || !session?.access_token) {
+  if (error || !session) {
+    throw new Error("Your session expired. Please sign in again.");
+  }
+
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  if (session.expires_at && session.expires_at - nowSeconds < 60) {
+    const {
+      data: refreshed,
+      error: refreshError,
+    } = await supabase.auth.refreshSession();
+    if (!refreshError && refreshed.session?.access_token) {
+      return refreshed.session.access_token;
+    }
+  }
+
+  if (!session.access_token) {
     throw new Error("Your session expired. Please sign in again.");
   }
 
   return session.access_token;
+}
+
+export async function fetchApiHealth(): Promise<{
+  reachable: boolean;
+  aiConfigured: boolean | null;
+}> {
+  const baseUrl = getApiBaseUrl();
+  if (!baseUrl) {
+    return { reachable: false, aiConfigured: false };
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 6000);
+  try {
+    const response = await fetch(`${baseUrl}/api/health`, {
+      signal: controller.signal,
+    });
+    if (!response.ok) {
+      return { reachable: false, aiConfigured: null };
+    }
+    const payload = (await response.json().catch(() => ({}))) as {
+      status?: string;
+      aiConfigured?: boolean;
+    };
+    return {
+      reachable: payload.status === "ok",
+      aiConfigured:
+        typeof payload.aiConfigured === "boolean" ? payload.aiConfigured : null,
+    };
+  } catch {
+    return { reachable: false, aiConfigured: null };
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export async function requestAiInsights(
@@ -39,14 +88,32 @@ export async function requestAiInsights(
   }
 
   const token = await getAccessToken();
-  const response = await fetch(`${baseUrl}/api/ai/insights`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${token}`,
-    },
-    body: JSON.stringify({ periodDays, workspaceId }),
-  });
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 28000);
+
+  let response: Response;
+  try {
+    response = await fetch(`${baseUrl}/api/ai/insights`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ periodDays, workspaceId }),
+      signal: controller.signal,
+    });
+  } catch (err) {
+    if (err instanceof Error && err.name === "AbortError") {
+      throw new Error(
+        "AI Insights request timed out. Please check your connection and try again."
+      );
+    }
+    throw new Error(
+      "Network error while reaching the SpendWise AI backend. Check your internet connection and try again."
+    );
+  } finally {
+    clearTimeout(timer);
+  }
 
   const payload = (await response.json().catch(() => ({}))) as {
     insight?: AiInsightRow;
@@ -57,9 +124,13 @@ export async function requestAiInsights(
   if (!response.ok || !payload.insight) {
     const message =
       payload.error ??
-      (response.status === 429 && typeof payload.retryAfterSeconds === "number"
-        ? `Please wait ${payload.retryAfterSeconds}s before generating another AI insight.`
-        : `AI Insights request failed (${response.status}). Please try again.`);
+      (response.status === 401
+        ? "Your session is no longer valid. Please sign out and sign in again."
+        : response.status === 429 && typeof payload.retryAfterSeconds === "number"
+          ? `Please wait ${payload.retryAfterSeconds}s before generating another AI insight.`
+          : response.status === 503
+            ? "AI Insights is temporarily unavailable on the server (GEMINI_API_KEY missing or quota busy)."
+            : `AI Insights request failed (${response.status}). Please try again.`);
     throw new Error(message);
   }
 

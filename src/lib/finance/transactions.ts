@@ -16,6 +16,7 @@ export interface WorkspaceCategoryOption {
   icon: string;
   color: string;
   is_system: boolean;
+  is_archived: boolean;
 }
 
 export interface TransactionListItem {
@@ -50,23 +51,48 @@ export const getWorkspaceCategories = cache(
   ): Promise<{ categories: WorkspaceCategoryOption[]; error: string | null }> => {
     const supabase = await createClient();
 
-    const { data, error } = await supabase
+    const primary = await supabase
       .from("categories")
-      .select("id, name, type, icon, color, is_system")
+      .select("id, name, type, icon, color, is_system, is_archived")
       .or(`is_system.eq.true,workspace_id.eq.${workspaceId}`)
       .order("type", { ascending: true })
       .order("name", { ascending: true });
 
-    if (error) {
+    if (!primary.error) {
       return {
-        categories: [],
-        error: "Unable to load categories right now.",
+        categories: ((primary.data ?? []) as Array<
+          Omit<WorkspaceCategoryOption, "is_archived"> & {
+            is_archived?: boolean;
+          }
+        >).map((c) => ({ ...c, is_archived: Boolean(c.is_archived) })),
+        error: null,
       };
     }
 
+    if (
+      primary.error.code === "42703" ||
+      primary.error.message.toLowerCase().includes("is_archived")
+    ) {
+      const fallback = await supabase
+        .from("categories")
+        .select("id, name, type, icon, color, is_system")
+        .or(`is_system.eq.true,workspace_id.eq.${workspaceId}`)
+        .order("type", { ascending: true })
+        .order("name", { ascending: true });
+
+      if (!fallback.error) {
+        return {
+          categories: ((fallback.data ?? []) as Array<
+            Omit<WorkspaceCategoryOption, "is_archived">
+          >).map((c) => ({ ...c, is_archived: false })),
+          error: null,
+        };
+      }
+    }
+
     return {
-      categories: (data ?? []) as WorkspaceCategoryOption[],
-      error: null,
+      categories: [],
+      error: "Unable to load categories right now.",
     };
   }
 );
@@ -200,4 +226,82 @@ export async function getPaginatedTransactions(
     totalPages,
     error: null,
   };
+}
+
+export interface WebCalendarDayMarker {
+  income: number;
+  expenses: number;
+  count: number;
+}
+
+export async function getWorkspaceMonthDayMarkers(
+  workspaceId: string,
+  monthKey: string
+): Promise<Record<string, WebCalendarDayMarker>> {
+  const supabase = await createClient();
+  const [yStr, mStr] = monthKey.split("-");
+  const year = Number(yStr);
+  const monthIdx = Number(mStr) - 1;
+  const monthDate = new Date(Date.UTC(year, monthIdx, 1))
+    .toISOString()
+    .slice(0, 10);
+  const nextMonthDate = new Date(Date.UTC(year, monthIdx + 1, 1))
+    .toISOString()
+    .slice(0, 10);
+
+  const seenIds = new Set<string>();
+  const markers: Record<string, WebCalendarDayMarker> = {};
+  const batchSize = 1000;
+
+  for (let batch = 0; batch < 20; batch += 1) {
+    const from = batch * batchSize;
+    const to = from + batchSize - 1;
+    const { data, error } = await supabase
+      .from("transactions")
+      .select("id, transaction_date, type, amount")
+      .eq("workspace_id", workspaceId)
+      .gte("transaction_date", monthDate)
+      .lt("transaction_date", nextMonthDate)
+      .order("transaction_date", { ascending: false })
+      .order("id", { ascending: false })
+      .range(from, to);
+
+    if (error) {
+      return markers;
+    }
+
+    const rows = (data ?? []) as Array<{
+      id: string;
+      transaction_date: string;
+      type: "income" | "expense";
+      amount: number | string;
+    }>;
+
+    for (const row of rows) {
+      if (row.id) {
+        if (seenIds.has(row.id)) continue;
+        seenIds.add(row.id);
+      }
+      const amt = parseAmount(row.amount);
+      if (amt <= 0) continue;
+      const cur = markers[row.transaction_date] ?? {
+        income: 0,
+        expenses: 0,
+        count: 0,
+      };
+      cur.count += 1;
+      if (row.type === "income") {
+        cur.income = Math.round((cur.income + amt) * 100) / 100;
+      } else {
+        cur.expenses = Math.round((cur.expenses + amt) * 100) / 100;
+      }
+      markers[row.transaction_date] = cur;
+    }
+
+    if (rows.length < batchSize) {
+      break;
+    }
+  }
+
+  return markers;
 }
