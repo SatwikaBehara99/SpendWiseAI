@@ -223,12 +223,3 @@ To install the earlier preview APK (`v1.0.0`, built from `4e84ded`) on an Androi
 5. Keep **Google Play Protect** enabled. *(Because internal EAS `.apk` builds are not distributed through Google Play App Signing, Chrome/Android may display standard sideload warnings.)*
 
 > **Reminder:** This link points to an earlier preview build (`4e84ded`) and does not yet include the latest `main` mobile updates (`51f130a` / `cbb9691`).
-
----
-
-## Resume-Ready Technical Summary
-
-**SpendWise AI — Full-Stack & Generative AI Finance Platform (Next.js 16, React Native / Expo, Supabase, Google Gemini)**
-- Architected a cross-platform Web and Android personal/family finance platform sharing a single Supabase PostgreSQL backend with Row-Level Security (RLS), PKCE authentication, deep-link callbacks, and private receipt storage across 10 database tables.
-- Reused pure TypeScript domain logic (`src/lib/finance/*`) across Next.js App Router and Expo SDK 54 to compute `Asia/Kolkata`-normalized monthly budgets (`Available Budget` vs. `Reserved Savings`), category caps, recurring bill schedules, calendar history, and formula-safe CSV exports.
-- Built a server-side Google Gemini (`@google/genai`, `gemini-3.5-flash-lite`) spending insights API (`/api/ai/insights`) featuring Bearer JWT / SSR cookie auth, prompt-delimiter sanitization, Zod schema validation, and PostgreSQL advisory-lock quota RPCs while keeping `GEMINI_API_KEY` isolated from client and APK bundles.
