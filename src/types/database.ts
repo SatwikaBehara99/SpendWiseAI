@@ -61,6 +61,7 @@ export interface CategoryRow {
   icon: string;
   color: string;
   is_system: boolean;
+  is_archived?: boolean;
   created_by: string | null;
   created_at: string;
 }
@@ -238,7 +239,14 @@ export type Database = {
         Row: StrictRow<CategoryRow>;
         Insert: StrictInsert<
           CategoryRow,
-          "id" | "workspace_id" | "icon" | "color" | "is_system" | "created_by" | "created_at"
+          | "id"
+          | "workspace_id"
+          | "icon"
+          | "color"
+          | "is_system"
+          | "is_archived"
+          | "created_by"
+          | "created_at"
         >;
         Update: StrictUpdate<CategoryRow>;
         Relationships: [

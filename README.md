@@ -194,6 +194,24 @@ When installing an `.apk` outside Google Play, Android Chrome displays **"File m
 - **What is enforced inside the app:** Zero `GEMINI_API_KEY` or `SUPABASE_SERVICE_ROLE_KEY` secrets are bundled, `allowBackup` is disabled, sessions stay encrypted in Android Keystore (`expo-secure-store`), implicit `#access_token` deep links are rejected, HTTPS is enforced for production API calls, and all database/storage access is protected by PostgreSQL RLS.
 - **Public distribution recommendation:** Use the `production` profile (`buildType: "app-bundle"`) in `mobile/eas.json` and distribute through Google Play Store / Internal Testing to remove sideload provenance warnings.
 
+### GitHub Releases & APK Verification Workflow
+A manual workflow at `.github/workflows/android-release.yml` automates verification and **Draft** GitHub Release creation without storing credentials in the repository:
+1. Configure GitHub Repository Secret `EXPO_TOKEN` and Repository Variables `EXPO_PUBLIC_SUPABASE_URL`, `EXPO_PUBLIC_SUPABASE_ANON_KEY`, and `EXPO_PUBLIC_API_URL`.
+2. Trigger **Android APK Release** (`workflow_dispatch`) with a release tag (e.g., `mobile-v1.0.0`) and `create_draft_release: true`.
+3. The workflow runs shared web/mobile tests, `tsc --noEmit`, `expo install --check`, and `expo-doctor`, builds a signed EAS `preview` APK, verifies it with `node scripts/verify-apk.mjs <apk>`, generates `SHA256SUMS.txt`, and uploads both to a Draft GitHub Release for manual review.
+
+Local standalone APK verification (requires no Android SDK installation):
+```bash
+node scripts/verify-apk.mjs path/to/SpendWiseAI.apk
+```
+
+### Mobile Dependency Security Posture
+After applying compatible non-breaking updates and targeted overrides, `npm audit` in `mobile/` currently reports **21 remaining advisories** (**18 High**, **3 Moderate**, **0 Critical**) across five transitive dependency areas:
+- **Build-time / CLI tooling (not bundled into the compiled Android APK):** `tar` (via `@expo/cli`), `image-size` (via Metro local asset bundling), and `plist` (via iOS `@expo/config-plugins` / `xcode`).
+- **Runtime-bundled transitive dependencies:** `decode-uri-component` (via `expo-router` / `query-string`) and `css-what` (via `react-native-svg` / `css-select`).
+
+Compatibility constraints with **Expo SDK 54** (including pure-ESM upstream patches, Node.js engine requirements, and major API changes) prevent safely applying certain upstream fixes without risking breakages in the supported dependency stack. These residual risks have been reviewed and documented—they have **not** been eliminated—and dependency updates will be reassessed during a future Expo SDK upgrade.
+
 ---
 
 ## Portfolio Screenshots & Demo Video Guide

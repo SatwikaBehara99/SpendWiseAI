@@ -1,5 +1,8 @@
 import { createClient } from "@/lib/supabase/server";
-import type { RawDashboardTransactionRow } from "@/lib/finance/summary";
+import {
+  localCalendarAsUtcDate,
+  type RawDashboardTransactionRow,
+} from "@/lib/finance/summary";
 import {
   buildAnalyticsData,
   getAnalyticsStartDate,
@@ -25,13 +28,13 @@ export async function getWorkspaceAnalyticsData(
   const range = normalizeAnalyticsRange(rangeInput);
   const customFrom = customRange?.from?.trim() || null;
   const customTo = customRange?.to?.trim() || null;
+  const refDate = localCalendarAsUtcDate();
 
   // Fetch back to whichever is earlier between range start and previous month
   // so Current vs Previous Month comparison always has accurate data.
-  const rangeFrom = customFrom ?? getAnalyticsStartDate(range);
-  const twoMonthRef = new Date();
+  const rangeFrom = customFrom ?? getAnalyticsStartDate(range, refDate);
   const prevMonthStart = new Date(
-    Date.UTC(twoMonthRef.getUTCFullYear(), twoMonthRef.getUTCMonth() - 1, 1)
+    Date.UTC(refDate.getUTCFullYear(), refDate.getUTCMonth() - 1, 1)
   )
     .toISOString()
     .slice(0, 10);
@@ -72,7 +75,7 @@ export async function getWorkspaceAnalyticsData(
   }
 
   return {
-    summary: buildAnalyticsData(rows, range, new Date(), {
+    summary: buildAnalyticsData(rows, range, refDate, {
       from: customFrom,
       to: customTo,
     }),

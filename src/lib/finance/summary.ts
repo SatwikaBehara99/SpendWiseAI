@@ -80,27 +80,60 @@ export function getMonthKeyFromDateString(dateStr: string): string {
   return dateStr.slice(0, 7);
 }
 
+export const INDIA_TIMEZONE = "Asia/Kolkata";
+
+function getIndiaDateParts(date: Date = new Date()): {
+  year: number;
+  month: number;
+  day: number;
+} {
+  try {
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      timeZone: INDIA_TIMEZONE,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).formatToParts(date);
+
+    const year = Number(parts.find((p) => p.type === "year")?.value);
+    const month = Number(parts.find((p) => p.type === "month")?.value);
+    const day = Number(parts.find((p) => p.type === "day")?.value);
+    if (
+      Number.isInteger(year) &&
+      Number.isInteger(month) &&
+      Number.isInteger(day)
+    ) {
+      return { year, month, day };
+    }
+  } catch {
+    // Fallback if Intl timezone data is restricted
+  }
+  // IST is fixed UTC+05:30 with no DST
+  const ist = new Date(date.getTime() + 330 * 60 * 1000);
+  return {
+    year: ist.getUTCFullYear(),
+    month: ist.getUTCMonth() + 1,
+    day: ist.getUTCDate(),
+  };
+}
+
 export function getLocalIsoDate(date: Date = new Date()): string {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
+  const { year, month, day } = getIndiaDateParts(date);
+  return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
 }
 
 export function getLocalMonthKey(date: Date = new Date()): string {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  return `${year}-${month}`;
+  const { year, month } = getIndiaDateParts(date);
+  return `${year}-${String(month).padStart(2, "0")}`;
 }
 
 /**
- * Normalizes the caller's local calendar date into a UTC-noon Date so month
- * calculations match the device's local month even near midnight (e.g. IST 00:00-05:30).
+ * Normalizes the India-local (Asia/Kolkata) calendar date into a UTC-noon Date
+ * so month and day calculations match IST even on UTC servers between 00:00 and 05:30 IST.
  */
 export function localCalendarAsUtcDate(date: Date = new Date()): Date {
-  return new Date(
-    Date.UTC(date.getFullYear(), date.getMonth(), date.getDate(), 12, 0, 0)
-  );
+  const { year, month, day } = getIndiaDateParts(date);
+  return new Date(Date.UTC(year, month - 1, day, 12, 0, 0));
 }
 
 export interface DailyGroupedTransactions<
@@ -195,12 +228,20 @@ export function getRecentMonths(
 export function normalizeTransactions(
   rows: RawDashboardTransactionRow[]
 ): DashboardTransactionItem[] {
-  return rows.map((row) => {
+  const seenIds = new Set<string>();
+  const normalized: DashboardTransactionItem[] = [];
+
+  for (const row of rows) {
+    if (row.id) {
+      if (seenIds.has(row.id)) continue;
+      seenIds.add(row.id);
+    }
+
     const rawCat = Array.isArray(row.category)
       ? row.category[0] ?? null
       : row.category ?? null;
 
-    return {
+    normalized.push({
       id: row.id,
       type: row.type,
       amount: parseAmount(row.amount),
@@ -210,8 +251,10 @@ export function normalizeTransactions(
       transaction_date: row.transaction_date,
       payment_method: row.payment_method,
       category: rawCat,
-    };
-  });
+    });
+  }
+
+  return normalized;
 }
 
 export function aggregateExpensesByCategory(

@@ -47,6 +47,7 @@ interface TransactionFormDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   transaction: TransactionListItem | null;
+  defaultDate?: string;
   categories: WorkspaceCategoryOption[];
   currency: string;
   workspaceId: string;
@@ -63,6 +64,7 @@ function getTodayIsoDate(): string {
 
 function TransactionFormBody({
   transaction,
+  defaultDate,
   categories,
   currency,
   workspaceId,
@@ -71,6 +73,7 @@ function TransactionFormBody({
   onSuccess,
 }: {
   transaction: TransactionListItem | null;
+  defaultDate?: string;
   categories: WorkspaceCategoryOption[];
   currency: string;
   workspaceId: string;
@@ -92,7 +95,7 @@ function TransactionFormBody({
     transaction?.category_id ?? ""
   );
   const [transactionDate, setTransactionDate] = React.useState(
-    transaction?.transaction_date ?? getTodayIsoDate()
+    transaction?.transaction_date ?? defaultDate ?? getTodayIsoDate()
   );
   const [paymentMethod, setPaymentMethod] = React.useState(
     transaction?.payment_method ?? "card"
@@ -111,8 +114,11 @@ function TransactionFormBody({
   const [isSubmitting, setIsSubmitting] = React.useState(false);
 
   const matchingCategories = React.useMemo(
-    () => categories.filter((c) => c.type === type),
-    [categories, type]
+    () =>
+      categories.filter(
+        (c) => c.type === type && (!c.is_archived || c.id === categoryId)
+      ),
+    [categories, type, categoryId]
   );
 
   function handleTypeChange(nextType: "income" | "expense") {
@@ -515,6 +521,7 @@ export function TransactionFormDialog({
   open,
   onOpenChange,
   transaction,
+  defaultDate,
   categories,
   currency,
   workspaceId,
@@ -537,8 +544,9 @@ export function TransactionFormDialog({
 
         {open && (
           <TransactionFormBody
-            key={transaction?.id ?? "new"}
+            key={`${transaction?.id ?? "new"}-${defaultDate ?? "today"}`}
             transaction={transaction}
+            defaultDate={defaultDate}
             categories={categories}
             currency={currency}
             workspaceId={workspaceId}

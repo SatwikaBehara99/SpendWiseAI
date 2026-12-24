@@ -25,9 +25,12 @@ import { formatCurrency, formatShortDate } from "@/lib/currency";
 import {
   createReceiptSignedUrl,
   deleteTransactionRecord,
+  fetchMonthTransactionMarkers,
   fetchPaginatedTransactions,
+  type CalendarDayMarker,
   type MobileTransactionItem,
 } from "@/lib/finance";
+import { MonthCalendarCard } from "@/components/MonthCalendarCard";
 import {
   BadgePill,
   Card,
@@ -78,6 +81,12 @@ export default function TransactionsScreen() {
   const [selectedDate, setSelectedDate] = React.useState(() =>
     getLocalIsoDate()
   );
+  const [calendarMonth, setCalendarMonth] = React.useState(() =>
+    getLocalMonthKey()
+  );
+  const [calendarMarkers, setCalendarMarkers] = React.useState<
+    Record<string, CalendarDayMarker>
+  >({});
   const [dateInput, setDateInput] = React.useState(() => getLocalIsoDate());
 
   const [loading, setLoading] = React.useState(true);
@@ -111,18 +120,26 @@ export default function TransactionsScreen() {
       setErrorMsg(null);
 
       try {
-        const res = await fetchPaginatedTransactions({
-          workspaceId: activeWorkspace.id,
-          page: targetPage,
-          q: appliedSearch,
-          type: typeFilter,
-          from: dateBounds.from,
-          to: dateBounds.to,
-        });
+        const [res, markers] = await Promise.all([
+          fetchPaginatedTransactions({
+            workspaceId: activeWorkspace.id,
+            page: targetPage,
+            q: appliedSearch,
+            type: typeFilter,
+            from: dateBounds.from,
+            to: dateBounds.to,
+          }),
+          dateMode === "day" && !append
+            ? fetchMonthTransactionMarkers(activeWorkspace.id, calendarMonth)
+            : Promise.resolve(null),
+        ]);
         setItems((prev) => (append ? [...prev, ...res.items] : res.items));
         setTotalCount(res.totalCount);
         setPage(targetPage);
         setHasMore(res.hasMore);
+        if (markers) {
+          setCalendarMarkers(markers);
+        }
       } catch (err) {
         setErrorMsg(
           err instanceof Error ? err.message : "Unable to load transactions."
@@ -136,6 +153,8 @@ export default function TransactionsScreen() {
       activeWorkspace,
       appliedSearch,
       typeFilter,
+      dateMode,
+      calendarMonth,
       dateBounds.from,
       dateBounds.to,
     ]
@@ -160,6 +179,7 @@ export default function TransactionsScreen() {
     const trimmed = raw.trim();
     if (isValidIsoDate(trimmed)) {
       setSelectedDate(trimmed);
+      setCalendarMonth(trimmed.slice(0, 7));
       setDateInput(trimmed);
       setDateMode("day");
     } else if (trimmed.length === 0) {
@@ -327,8 +347,8 @@ export default function TransactionsScreen() {
           {(
             [
               { id: "all", label: "All Dates" },
-              { id: "month", label: "By Month" },
-              { id: "day", label: "Exact Date" },
+              { id: "month", label: "Monthly" },
+              { id: "day", label: "Calendar" },
             ] as const
           ).map((mode) => {
             const active = dateMode === mode.id;
@@ -527,6 +547,44 @@ export default function TransactionsScreen() {
           keyExtractor={(item) => item.id}
           stickySectionHeadersEnabled={false}
           contentContainerStyle={styles.listContent}
+          ListHeaderComponent={
+            dateMode === "day" ? (
+              <MonthCalendarCard
+                monthKey={calendarMonth}
+                selectedDate={selectedDate}
+                todayDate={getLocalIsoDate()}
+                markers={calendarMarkers}
+                currency={currency}
+                canAdd={activeWorkspace?.role !== "viewer"}
+                onSelectDate={(iso) => {
+                  setSelectedDate(iso);
+                  setCalendarMonth(iso.slice(0, 7));
+                  setDateInput(iso);
+                }}
+                onShiftMonth={(delta) =>
+                  setCalendarMonth((prev) => shiftMonthKey(prev, delta))
+                }
+                onShiftDay={(delta) => {
+                  const next = shiftIsoDay(selectedDate, delta);
+                  setSelectedDate(next);
+                  setCalendarMonth(next.slice(0, 7));
+                  setDateInput(next);
+                }}
+                onJumpToday={() => {
+                  const today = getLocalIsoDate();
+                  setSelectedDate(today);
+                  setCalendarMonth(today.slice(0, 7));
+                  setDateInput(today);
+                }}
+                onAddOnSelectedDate={() =>
+                  router.push({
+                    pathname: "/transaction-form",
+                    params: { transactionDate: selectedDate },
+                  })
+                }
+              />
+            ) : null
+          }
           refreshControl={
             <RefreshControl
               refreshing={false}
@@ -611,6 +669,18 @@ export default function TransactionsScreen() {
                     {formatShortDate(item.transaction_date)}
                     {item.payment_method ? ` · ${item.payment_method}` : ""}
                   </Text>
+                  {item.description ? (
+                    <Text
+                      numberOfLines={2}
+                      style={{
+                        color: theme.textMuted,
+                        fontSize: 11,
+                        marginTop: 3,
+                      }}
+                    >
+                      {item.description}
+                    </Text>
+                  ) : null}
                 </View>
 
                 <Text

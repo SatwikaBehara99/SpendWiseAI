@@ -208,8 +208,11 @@ export function buildAnalyticsData(
   const range = normalizeAnalyticsRange(rangeInput);
   const customFrom = customRange?.from?.trim() || null;
   const customTo = customRange?.to?.trim() || null;
+  const refYear = referenceDate.getUTCFullYear();
+  const refMonth = String(referenceDate.getUTCMonth() + 1).padStart(2, "0");
+  const refDay = String(referenceDate.getUTCDate()).padStart(2, "0");
   const fromDate = customFrom ?? getAnalyticsStartDate(range, referenceDate);
-  const toDate = customTo ?? referenceDate.toISOString().slice(0, 10);
+  const toDate = customTo ?? `${refYear}-${refMonth}-${refDay}`;
 
   const allTransactions = normalizeTransactions(rawRows);
   const filteredTransactions = allTransactions.filter((tx) => {
