@@ -15,12 +15,12 @@ import { useAuth } from "@/context/AuthContext";
 import { useAppTheme } from "@/context/ThemeContext";
 import {
   deleteAiInsightApi,
+  fetchAiInsightsApi,
   fetchApiHealth,
   isWebApiConfigured,
   requestAiInsights,
 } from "@/lib/api";
 import { formatCurrency, formatShortDate } from "@/lib/currency";
-import { fetchAiInsightsList } from "@/lib/finance";
 import {
   BadgePill,
   Card,
@@ -32,16 +32,26 @@ import {
 
 export default function InsightsScreen() {
   const { theme } = useAppTheme();
-  const { activeWorkspace, user, currency } = useAuth();
+  const {
+    activeWorkspace,
+    workspaces,
+    switchWorkspace,
+    user,
+    currency,
+  } = useAuth();
   const insets = useSafeAreaInsets();
 
   const [periodDays, setPeriodDays] = React.useState<30 | 60 | 90>(30);
   const [insights, setInsights] = React.useState<AiInsightRow[]>([]);
   const [loading, setLoading] = React.useState(true);
+  const [loadFailed, setLoadFailed] = React.useState(false);
   const [generating, setGenerating] = React.useState(false);
   const [aiServerConfigured, setAiServerConfigured] = React.useState<
     boolean | null
   >(null);
+  const [backendReachable, setBackendReachable] = React.useState<boolean | null>(
+    null
+  );
   const [errorMsg, setErrorMsg] = React.useState<string | null>(null);
   const [statusMsg, setStatusMsg] = React.useState<string | null>(null);
 
@@ -53,17 +63,28 @@ export default function InsightsScreen() {
       return;
     }
     setLoading(true);
+    setLoadFailed(false);
     setErrorMsg(null);
     try {
-      const [list, health] = await Promise.all([
-        fetchAiInsightsList(activeWorkspace.id),
-        webApiConfigured
-          ? fetchApiHealth()
-          : Promise.resolve({ reachable: false, aiConfigured: false }),
-      ]);
-      setInsights(list);
-      setAiServerConfigured(health.aiConfigured);
+      const apiRes = await fetchAiInsightsApi(activeWorkspace.id);
+      setInsights(apiRes.insights);
+
+      if (apiRes.source === "api" && apiRes.geminiConfigured !== null) {
+        setBackendReachable(true);
+        setAiServerConfigured(apiRes.geminiConfigured);
+      } else if (webApiConfigured) {
+        const health = await fetchApiHealth();
+        setBackendReachable(health.reachable);
+        setAiServerConfigured(health.aiConfigured);
+        if (!health.reachable && health.error) {
+          setErrorMsg(health.error);
+        }
+      } else {
+        setBackendReachable(false);
+        setAiServerConfigured(false);
+      }
     } catch (err) {
+      setLoadFailed(true);
       setErrorMsg(
         err instanceof Error ? err.message : "Unable to load AI insights."
       );
@@ -138,22 +159,62 @@ export default function InsightsScreen() {
         />
       }
     >
+      {workspaces.length > 0 ? (
+        <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+          <View style={styles.wsChipsRow}>
+            {workspaces.map((ws) => {
+              const selected = ws.id === activeWorkspace?.id;
+              return (
+                <Pressable
+                  key={ws.id}
+                  onPress={() => void switchWorkspace(ws.id)}
+                  style={[
+                    styles.wsChip,
+                    {
+                      backgroundColor: selected
+                        ? theme.primary
+                        : theme.surface,
+                      borderColor: selected ? theme.primary : theme.border,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={{
+                      fontSize: 12,
+                      fontWeight: "600",
+                      color: selected ? theme.primaryText : theme.text,
+                    }}
+                  >
+                    {ws.name} ({ws.type})
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        </ScrollView>
+      ) : null}
+
+      <StatusBanner
+        kind="info"
+        message="AI analysis runs server-side via Next.js (/api/ai/insights) using your Supabase session token. No Gemini keys are stored on this device."
+      />
+
       {!webApiConfigured ? (
         <StatusBanner
           kind="info"
-          message="AI Insights is unavailable because EXPO_PUBLIC_API_URL is not configured in this build. Core finance features work via Supabase."
+          message="This build does not have a remote backend API URL configured, so live AI generation is unavailable here."
         />
       ) : aiServerConfigured === false ? (
         <StatusBanner
           kind="error"
-          message="Backend server is reachable, but GEMINI_API_KEY is not configured in the Vercel server environment. Add GEMINI_API_KEY on Vercel and redeploy to enable AI insights."
+          message="Backend server is reachable, but server-side AI insights is currently unavailable. Saved workspace reports remain viewable below."
         />
-      ) : (
+      ) : backendReachable === false ? (
         <StatusBanner
-          kind="info"
-          message="AI analysis runs server-side via Next.js (/api/ai/insights) using your verified Supabase session. No Gemini API keys are stored on your phone."
+          kind="error"
+          message="Could not confirm backend server status. Check your internet connection and tap Retry if generation fails."
         />
-      )}
+      ) : null}
 
       <View style={styles.periodRow}>
         {([30, 60, 90] as const).map((days) => {
@@ -207,14 +268,27 @@ export default function InsightsScreen() {
 
       {loading ? (
         <SkeletonBlock height={140} />
+      ) : loadFailed && insights.length === 0 ? (
+        <EmptyState
+          icon="cloud-offline-outline"
+          title="Unable to load AI insights"
+          description={
+            errorMsg ??
+            "Could not fetch saved reports from the server. Check your connection and try again."
+          }
+          actionLabel="Retry"
+          onAction={() => void load()}
+        />
       ) : insights.length === 0 ? (
         <EmptyState
           icon="sparkles-outline"
           title="No AI insight reports yet"
           description={
-            aiUnavailable
-              ? "Configure the Next.js backend URL and server-side GEMINI_API_KEY to enable AI spending reports."
-              : "Select a 30-, 60-, or 90-day period above and tap Generate AI Insights to analyze your workspace transactions."
+            !webApiConfigured
+              ? "No saved reports were found for this workspace yet."
+              : aiServerConfigured === false
+                ? "No saved reports were found for this workspace, and server-side AI generation is currently unavailable."
+                : "Select Last 30d, Last 60d, or Last 90d above and tap Generate AI Insights to analyze your workspace transactions."
           }
         />
       ) : (
@@ -308,6 +382,13 @@ export default function InsightsScreen() {
 
 const styles = StyleSheet.create({
   scroll: { padding: 16, gap: 12, paddingBottom: 28 },
+  wsChipsRow: { flexDirection: "row", gap: 8 },
+  wsChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
   periodRow: { flexDirection: "row", gap: 8 },
   periodPill: {
     flex: 1,

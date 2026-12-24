@@ -23,6 +23,38 @@ const generateRequestSchema = z.object({
   workspaceId: z.string().optional(),
 });
 
+export async function GET(request: NextRequest) {
+  const { searchParams } = new URL(request.url);
+  const auth = await resolveApiAuthContext(
+    request,
+    searchParams.get("workspaceId")
+  );
+  if (!auth) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
+  const { data, error } = await auth.supabase
+    .from("ai_insights")
+    .select("*")
+    .eq("workspace_id", auth.activeWorkspace.id)
+    .order("created_at", { ascending: false })
+    .limit(20);
+
+  if (error) {
+    return NextResponse.json(
+      { error: "Unable to load saved AI insights." },
+      { status: 500 }
+    );
+  }
+
+  return NextResponse.json({
+    insights: data ?? [],
+    workspaceId: auth.activeWorkspace.id,
+    workspaceName: auth.activeWorkspace.name,
+    geminiConfigured: isGeminiApiConfigured(),
+  });
+}
+
 export async function POST(request: NextRequest) {
   let body: unknown = {};
   try {

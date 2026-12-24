@@ -17,6 +17,7 @@ import {
   upsertBudgetAction,
 } from "@/lib/finance/budget-actions";
 import type { BudgetItemProgress } from "@/lib/finance/budgets";
+import type { MonthlyBudgetPlanSummary } from "@/lib/finance/summary";
 import type { WorkspaceCategoryOption } from "@/lib/finance/transactions";
 import { formatCurrency } from "@/lib/utils";
 import type { WorkspaceRole } from "@/types/database";
@@ -39,6 +40,7 @@ interface BudgetsWorkspaceProps {
   overallBudget: BudgetItemProgress | null;
   categoryBudgets: BudgetItemProgress[];
   totalMonthlySpent: number;
+  monthlyPlan: MonthlyBudgetPlanSummary;
   expenseCategories: WorkspaceCategoryOption[];
   loadError: string | null;
 }
@@ -198,6 +200,7 @@ export function BudgetsWorkspace({
   overallBudget,
   categoryBudgets,
   totalMonthlySpent,
+  monthlyPlan,
   expenseCategories,
   loadError,
 }: BudgetsWorkspaceProps) {
@@ -336,6 +339,119 @@ export function BudgetsWorkspace({
         >
           <AlertCircle className="size-4 shrink-0" />
           <span>{errorMessage ?? loadError}</span>
+        </div>
+      )}
+
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+        <Card>
+          <CardHeader className="pb-1">
+            <CardDescription>Total Monthly Income</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <p className="text-xl font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">
+              {formatCurrency(monthlyPlan.monthlyIncome, currency)}
+            </p>
+            <p className="mt-0.5 text-[11px] text-muted-foreground">{month}</p>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader className="pb-1">
+            <CardDescription>Monthly Spending Budget</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <p className="text-xl font-semibold tabular-nums text-foreground">
+              {monthlyPlan.hasOverallBudget && monthlyPlan.monthlyBudgetLimit !== null
+                ? formatCurrency(monthlyPlan.monthlyBudgetLimit, currency)
+                : "Not set"}
+            </p>
+            <p className="mt-0.5 text-[11px] text-muted-foreground">
+              Spending cap only
+            </p>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader className="pb-1">
+            <CardDescription>Total Monthly Expenses</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <p className="text-xl font-semibold tabular-nums text-rose-600 dark:text-rose-400">
+              {formatCurrency(monthlyPlan.monthlyExpenses, currency)}
+            </p>
+            <p className="mt-0.5 text-[11px] text-muted-foreground">
+              Counted once per expense
+            </p>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader className="pb-1">
+            <CardDescription>Available Budget</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <p
+              className={`text-xl font-semibold tabular-nums ${
+                !monthlyPlan.hasOverallBudget
+                  ? "text-muted-foreground"
+                  : monthlyPlan.isOverBudget
+                    ? "text-rose-600 dark:text-rose-400"
+                    : "text-emerald-600 dark:text-emerald-400"
+              }`}
+            >
+              {monthlyPlan.hasOverallBudget && monthlyPlan.availableBudget !== null
+                ? formatCurrency(monthlyPlan.availableBudget, currency)
+                : "Not set"}
+            </p>
+            <p className="mt-0.5 text-[11px] text-muted-foreground">
+              {monthlyPlan.isOverBudget
+                ? `Over by ${formatCurrency(monthlyPlan.overBudgetAmount, currency)}`
+                : "Budget − Monthly Expenses"}
+            </p>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader className="pb-1">
+            <CardDescription>
+              {monthlyPlan.hasBudgetShortfall
+                ? "Budget Shortfall"
+                : "Reserved Savings"}
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <p
+              className={`text-xl font-semibold tabular-nums ${
+                !monthlyPlan.hasOverallBudget
+                  ? "text-muted-foreground"
+                  : monthlyPlan.hasBudgetShortfall
+                    ? "text-rose-600 dark:text-rose-400"
+                    : "text-sky-600 dark:text-sky-400"
+              }`}
+            >
+              {monthlyPlan.hasOverallBudget && monthlyPlan.reservedSavings !== null
+                ? formatCurrency(monthlyPlan.reservedSavings, currency)
+                : "Not set"}
+            </p>
+            <p className="mt-0.5 text-[11px] text-muted-foreground">
+              {monthlyPlan.hasBudgetShortfall
+                ? `Exceeds income by ${formatCurrency(monthlyPlan.budgetShortfallAmount, currency)}`
+                : "Monthly Income − Budget"}
+            </p>
+          </CardContent>
+        </Card>
+      </div>
+
+      {monthlyPlan.hasBudgetShortfall && (
+        <div
+          role="alert"
+          className="flex items-center gap-2 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3.5 text-sm text-amber-900 dark:text-amber-200"
+        >
+          <AlertTriangle className="size-4 shrink-0" />
+          <span>
+            Budget shortfall: your {formatCurrency(monthlyPlan.monthlyBudgetLimit ?? 0, currency)} monthly spending budget exceeds this month&apos;s income ({formatCurrency(monthlyPlan.monthlyIncome, currency)}) by{" "}
+            {formatCurrency(monthlyPlan.budgetShortfallAmount, currency)}.
+          </span>
         </div>
       )}
 

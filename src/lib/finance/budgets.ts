@@ -1,4 +1,5 @@
 import { createClient } from "@/lib/supabase/server";
+import { computeMonthlyBudgetPlan, parseAmount } from "./summary";
 import {
   computeBudgetProgressList,
   getMonthDateBounds,
@@ -34,9 +35,8 @@ export async function getWorkspaceBudgetsData(
     const to = from + BUDGET_TX_BATCH_SIZE - 1;
     const txRes = await supabase
       .from("transactions")
-      .select("category_id, amount")
+      .select("id, type, category_id, amount")
       .eq("workspace_id", workspaceId)
-      .eq("type", "expense")
       .gte("transaction_date", monthDate)
       .lt("transaction_date", nextMonthDate)
       .order("transaction_date", { ascending: false })
@@ -61,17 +61,47 @@ export async function getWorkspaceBudgetsData(
       overallBudget: null,
       categoryBudgets: [] as BudgetItemProgress[],
       totalMonthlySpent: 0,
+      monthlyIncome: 0,
+      monthlyPlan: computeMonthlyBudgetPlan({
+        monthKey: monthPrefix,
+        monthlyIncome: 0,
+        monthlyExpenses: 0,
+        overallBudgetLimit: null,
+      }),
       error: "Unable to load budgets right now.",
     };
   }
+
+  const seenIds = new Set<string>();
+  let monthlyIncome = 0;
+  for (const tx of txRows) {
+    if (tx.id) {
+      if (seenIds.has(tx.id)) continue;
+      seenIds.add(tx.id);
+    }
+    if (tx.type === "income") {
+      const amt = parseAmount(tx.amount);
+      if (amt > 0) monthlyIncome += amt;
+    }
+  }
+  monthlyIncome = Math.round(monthlyIncome * 100) / 100;
 
   const computed = computeBudgetProgressList(
     (budgetsRes.data ?? []) as unknown as BudgetRowInput[],
     txRows
   );
 
+  const monthlyPlan = computeMonthlyBudgetPlan({
+    monthKey: monthPrefix,
+    monthlyIncome,
+    monthlyExpenses: computed.totalMonthlySpent,
+    overallBudgetLimit: computed.overallBudget?.limit_amount ?? null,
+  });
+
   return {
     ...computed,
+    monthlyIncome,
+    monthlyPlan,
     error: null,
   };
 }

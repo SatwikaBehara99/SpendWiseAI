@@ -1,5 +1,6 @@
 import { createClient } from "@/lib/supabase/server";
 import {
+  getLocalMonthKey,
   localCalendarAsUtcDate,
   type RawDashboardTransactionRow,
 } from "@/lib/finance/summary";
@@ -29,6 +30,14 @@ export async function getWorkspaceAnalyticsData(
   const customFrom = customRange?.from?.trim() || null;
   const customTo = customRange?.to?.trim() || null;
   const refDate = localCalendarAsUtcDate();
+  const currentMonthDate = `${getLocalMonthKey()}-01`;
+  const overallBudgetPromise = supabase
+    .from("budgets")
+    .select("limit_amount")
+    .eq("workspace_id", workspaceId)
+    .eq("month", currentMonthDate)
+    .is("category_id", null)
+    .maybeSingle();
 
   // Fetch back to whichever is earlier between range start and previous month
   // so Current vs Previous Month comparison always has accurate data.
@@ -74,11 +83,19 @@ export async function getWorkspaceAnalyticsData(
     }
   }
 
+  const overallBudgetRes = await overallBudgetPromise;
+
   return {
-    summary: buildAnalyticsData(rows, range, refDate, {
-      from: customFrom,
-      to: customTo,
-    }),
+    summary: buildAnalyticsData(
+      rows,
+      range,
+      refDate,
+      {
+        from: customFrom,
+        to: customTo,
+      },
+      overallBudgetRes.data?.limit_amount ?? null
+    ),
     error: null,
   };
 }

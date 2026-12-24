@@ -27,6 +27,7 @@ export interface BudgetRowInput {
 }
 
 export interface BudgetExpenseTxInput {
+  id?: string;
   category_id: string | null;
   amount: number | string;
   type?: "income" | "expense";
@@ -57,8 +58,13 @@ export function computeBudgetProgressList(
 } {
   let totalMonthlySpent = 0;
   const spentByCategory = new Map<string, number>();
+  const seenIds = new Set<string>();
 
   for (const tx of expenseTransactions) {
+    if (tx.id) {
+      if (seenIds.has(tx.id)) continue;
+      seenIds.add(tx.id);
+    }
     if (tx.type && tx.type !== "expense") continue;
     const amt = parseAmount(tx.amount);
     if (amt <= 0) continue;

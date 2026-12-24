@@ -66,6 +66,7 @@ async function BudgetsContent({
       overallBudget={budgetsData.overallBudget}
       categoryBudgets={budgetsData.categoryBudgets}
       totalMonthlySpent={budgetsData.totalMonthlySpent}
+      monthlyPlan={budgetsData.monthlyPlan}
       expenseCategories={expenseCategories}
       loadError={budgetsData.error ?? categoriesData.error}
     />

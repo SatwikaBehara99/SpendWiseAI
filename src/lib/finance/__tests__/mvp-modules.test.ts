@@ -16,6 +16,7 @@ import {
 import { buildAnalyticsData } from "../analytics-math";
 import {
   buildFinancialDashboardSummary,
+  computeMonthlyBudgetPlan,
   getLocalIsoDate,
   getLocalMonthKey,
   groupTransactionsByDay,
@@ -427,4 +428,238 @@ test("custom category creation and update schemas enforce valid names, icons, an
     icon: "tag",
   });
   assert.equal(badColor.success, false);
+});
+
+test("monthly budget plan handles Acceptance Examples A and B, added income invariance, shortfall, and over-budget", () => {
+  const ref = new Date(Date.UTC(2026, 11, 24, 12, 0, 0));
+
+  // Example A: Salary ₹2,00,000, Budget ₹1,00,000, Expenses ₹0
+  const exampleAInitial = buildFinancialDashboardSummary(
+    [
+      {
+        id: "ex-a-sal",
+        type: "income",
+        amount: 200000,
+        currency: "INR",
+        description: "Salary",
+        merchant: null,
+        transaction_date: "2026-12-01",
+        payment_method: "bank",
+        category: null,
+      },
+    ],
+    ref,
+    100000
+  );
+  assert.equal(exampleAInitial.monthlyPlan.monthlyIncome, 200000);
+  assert.equal(exampleAInitial.monthlyPlan.monthlyBudgetLimit, 100000);
+  assert.equal(exampleAInitial.monthlyPlan.monthlyExpenses, 0);
+  assert.equal(exampleAInitial.monthlyPlan.availableBudget, 100000);
+  assert.equal(exampleAInitial.monthlyPlan.reservedSavings, 100000);
+  assert.equal(exampleAInitial.monthlyPlan.isOverBudget, false);
+  assert.equal(exampleAInitial.monthlyPlan.hasBudgetShortfall, false);
+
+  // Example A after ₹200 expense: Available Budget = ₹99,800, Reserved Savings = ₹1,00,000
+  const exampleAAfterExpense = buildFinancialDashboardSummary(
+    [
+      {
+        id: "ex-a-sal",
+        type: "income",
+        amount: 200000,
+        currency: "INR",
+        description: "Salary",
+        merchant: null,
+        transaction_date: "2026-12-01",
+        payment_method: "bank",
+        category: null,
+      },
+      {
+        id: "ex-a-exp",
+        type: "expense",
+        amount: 200,
+        currency: "INR",
+        description: "Snacks",
+        merchant: null,
+        transaction_date: "2026-12-24",
+        payment_method: "upi",
+        category: null,
+      },
+    ],
+    ref,
+    100000
+  );
+  assert.equal(exampleAAfterExpense.monthlyPlan.availableBudget, 99800);
+  assert.equal(exampleAAfterExpense.monthlyPlan.reservedSavings, 100000);
+
+  // Example B: Salary ₹2,00,000 + Part-time ₹50,000, Budget ₹80,000, Expenses ₹200
+  const exampleBRows = [
+    {
+      id: "ex-b-sal",
+      type: "income" as const,
+      amount: 200000,
+      currency: "INR",
+      description: "Salary",
+      merchant: null,
+      transaction_date: "2026-12-01",
+      payment_method: "bank",
+      category: null,
+    },
+    {
+      id: "ex-b-pt",
+      type: "income" as const,
+      amount: 50000,
+      currency: "INR",
+      description: "Part-time Consulting",
+      merchant: null,
+      transaction_date: "2026-12-10",
+      payment_method: "bank",
+      category: null,
+    },
+    {
+      id: "ex-b-exp",
+      type: "expense" as const,
+      amount: 200,
+      currency: "INR",
+      description: "Tea",
+      merchant: null,
+      transaction_date: "2026-12-24",
+      payment_method: "upi",
+      category: null,
+    },
+  ];
+  const exampleB = buildFinancialDashboardSummary(exampleBRows, ref, 80000);
+  assert.equal(exampleB.monthlyPlan.monthlyIncome, 250000);
+  assert.equal(exampleB.monthlyPlan.monthlyBudgetLimit, 80000);
+  assert.equal(exampleB.monthlyPlan.monthlyExpenses, 200);
+  assert.equal(exampleB.monthlyPlan.availableBudget, 79800);
+  assert.equal(exampleB.monthlyPlan.reservedSavings, 170000);
+
+  // Adding another income transaction does NOT increase Available Budget (₹79,800 stays ₹79,800)
+  const exampleBMoreIncome = buildFinancialDashboardSummary(
+    [
+      ...exampleBRows,
+      {
+        id: "ex-b-bonus",
+        type: "income" as const,
+        amount: 25000,
+        currency: "INR",
+        description: "Year-end Bonus",
+        merchant: null,
+        transaction_date: "2026-12-24",
+        payment_method: "bank",
+        category: null,
+      },
+    ],
+    ref,
+    80000
+  );
+  assert.equal(exampleBMoreIncome.monthlyPlan.monthlyIncome, 275000);
+  assert.equal(exampleBMoreIncome.monthlyPlan.monthlyBudgetLimit, 80000);
+  assert.equal(exampleBMoreIncome.monthlyPlan.availableBudget, 79800);
+  assert.equal(exampleBMoreIncome.monthlyPlan.reservedSavings, 195000);
+
+  // Budget shortfall + over-budget checks
+  const shortfall = computeMonthlyBudgetPlan({
+    monthKey: "2026-12",
+    monthlyIncome: 60000,
+    monthlyExpenses: 85000,
+    overallBudgetLimit: 80000,
+  });
+  assert.equal(shortfall.availableBudget, -5000);
+  assert.equal(shortfall.isOverBudget, true);
+  assert.equal(shortfall.overBudgetAmount, 5000);
+  assert.equal(shortfall.reservedSavings, -20000);
+  assert.equal(shortfall.hasBudgetShortfall, true);
+  assert.equal(shortfall.budgetShortfallAmount, 20000);
+});
+
+test("analytics currentMonthBudgetPlan isolates current month and avoids category budget double-counting", () => {
+  const ref = new Date(Date.UTC(2026, 11, 24, 12, 0, 0));
+  const analytics = buildAnalyticsData(
+    [
+      {
+        id: "nov-inc",
+        type: "income",
+        amount: 150000,
+        currency: "INR",
+        description: "Nov Salary",
+        merchant: null,
+        transaction_date: "2026-11-01",
+        payment_method: "bank",
+        category: null,
+      },
+      {
+        id: "dec-inc",
+        type: "income",
+        amount: 250000,
+        currency: "INR",
+        description: "Dec Income",
+        merchant: null,
+        transaction_date: "2026-12-01",
+        payment_method: "bank",
+        category: null,
+      },
+      {
+        id: "dec-exp",
+        type: "expense",
+        amount: 200,
+        currency: "INR",
+        description: "Dec Expense",
+        merchant: null,
+        transaction_date: "2026-12-24",
+        payment_method: "upi",
+        category: { id: "c1", name: "Food", color: "#f97316", icon: "utensils" },
+      },
+      // Duplicate ID must not be counted twice
+      {
+        id: "dec-exp",
+        type: "expense",
+        amount: 200,
+        currency: "INR",
+        description: "Dec Expense",
+        merchant: null,
+        transaction_date: "2026-12-24",
+        payment_method: "upi",
+        category: { id: "c1", name: "Food", color: "#f97316", icon: "utensils" },
+      },
+    ],
+    "6m",
+    ref,
+    undefined,
+    80000
+  );
+
+  assert.equal(analytics.currentMonthBudgetPlan.monthlyIncome, 250000);
+  assert.equal(analytics.currentMonthBudgetPlan.monthlyExpenses, 200);
+  assert.equal(analytics.currentMonthBudgetPlan.availableBudget, 79800);
+  assert.equal(analytics.currentMonthBudgetPlan.reservedSavings, 170000);
+
+  // Category budget limit does not double-count expenses against overall budget
+  const budgetList = computeBudgetProgressList(
+    [
+      {
+        id: "b-overall",
+        category_id: null,
+        month: "2026-12-01",
+        limit_amount: 80000,
+        alert_threshold_pct: 80,
+        category: null,
+      },
+      {
+        id: "b-food",
+        category_id: "c1",
+        month: "2026-12-01",
+        limit_amount: 10000,
+        alert_threshold_pct: 80,
+        category: { id: "c1", name: "Food", color: "#f97316" },
+      },
+    ],
+    [
+      { id: "dec-exp", category_id: "c1", amount: 200, type: "expense" },
+      { id: "dec-exp", category_id: "c1", amount: 200, type: "expense" },
+    ]
+  );
+  assert.equal(budgetList.totalMonthlySpent, 200);
+  assert.equal(budgetList.overallBudget?.remaining_amount, 79800);
+  assert.equal(budgetList.categoryBudgets[0]?.remaining_amount, 9800);
 });
