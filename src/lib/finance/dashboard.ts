@@ -2,6 +2,7 @@ import { cache } from "react";
 import { createClient } from "@/lib/supabase/server";
 import {
   buildFinancialDashboardSummary,
+  getLocalMonthKey,
   localCalendarAsUtcDate,
   type FinancialDashboardSummary,
   type RawDashboardTransactionRow,
@@ -59,13 +60,22 @@ async function fetchAllDashboardTransactions(
 export const getWorkspaceDashboardData = cache(
   async (workspaceId: string): Promise<WorkspaceDashboardResult> => {
     const supabase = await createClient();
+    const refDate = localCalendarAsUtcDate();
+    const currentMonthDate = `${getLocalMonthKey()}-01`;
 
-    const [txRes, catCountRes] = await Promise.all([
+    const [txRes, catCountRes, overallBudgetRes] = await Promise.all([
       fetchAllDashboardTransactions(workspaceId),
       supabase
         .from("categories")
         .select("id", { count: "exact", head: true })
         .eq("is_system", true),
+      supabase
+        .from("budgets")
+        .select("limit_amount")
+        .eq("workspace_id", workspaceId)
+        .eq("month", currentMonthDate)
+        .is("category_id", null)
+        .maybeSingle(),
     ]);
 
     if (txRes.error) {
@@ -77,7 +87,11 @@ export const getWorkspaceDashboardData = cache(
     }
 
     return {
-      summary: buildFinancialDashboardSummary(txRes.rows, localCalendarAsUtcDate()),
+      summary: buildFinancialDashboardSummary(
+        txRes.rows,
+        refDate,
+        overallBudgetRes.data?.limit_amount ?? null
+      ),
       systemCategoryCount: catCountRes.count ?? 0,
       error: null,
     };

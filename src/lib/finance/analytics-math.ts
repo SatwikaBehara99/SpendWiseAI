@@ -1,10 +1,12 @@
 import {
   aggregateExpensesByCategory,
+  computeMonthlyBudgetPlan,
   getMonthKeyFromDateString,
   getRecentMonths,
   normalizeTransactions,
   type CategoryBreakdownItem,
   type DashboardTransactionItem,
+  type MonthlyBudgetPlanSummary,
   type RawDashboardTransactionRow,
 } from "./summary";
 
@@ -71,6 +73,7 @@ export interface AnalyticsSummary {
   monthlySeries: AnalyticsMonthlyPoint[];
   dailySeries: DailyCashflowPoint[];
   monthComparison: MonthComparisonSummary;
+  currentMonthBudgetPlan: MonthlyBudgetPlanSummary;
   categoryBreakdown: CategoryBreakdownItem[];
   paymentMethods: PaymentMethodBreakdownItem[];
 }
@@ -203,7 +206,8 @@ export function buildAnalyticsData(
   rawRows: RawDashboardTransactionRow[],
   rangeInput: string | null | undefined = "6m",
   referenceDate = new Date(),
-  customRange?: AnalyticsCustomDateRange
+  customRange?: AnalyticsCustomDateRange,
+  overallBudgetLimit?: number | string | null
 ): AnalyticsSummary {
   const range = normalizeAnalyticsRange(rangeInput);
   const customFrom = customRange?.from?.trim() || null;
@@ -397,6 +401,13 @@ export function buildAnalyticsData(
         b.count - a.count
     );
 
+  const currentMonthBudgetPlan = computeMonthlyBudgetPlan({
+    monthKey: currMonthMeta.monthKey,
+    monthlyIncome: currentIncome,
+    monthlyExpenses: currentExpenses,
+    overallBudgetLimit,
+  });
+
   return {
     range,
     fromDate,
@@ -410,6 +421,7 @@ export function buildAnalyticsData(
     monthlySeries,
     dailySeries,
     monthComparison,
+    currentMonthBudgetPlan,
     categoryBreakdown,
     paymentMethods,
   };

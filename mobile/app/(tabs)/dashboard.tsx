@@ -167,64 +167,155 @@ export default function DashboardScreen() {
         </View>
       ) : summary ? (
         <>
+          <Pressable onPress={() => router.push("/(tabs)/budgets")}>
+            <Card
+              style={{
+                borderColor: summary.monthlyPlan.isOverBudget
+                  ? theme.expense
+                  : theme.primary,
+              }}
+            >
+              <View style={styles.sectionHead}>
+                <Text style={[styles.kpiLabel, { color: theme.textMuted }]}>
+                  Available Budget ({summary.currentMonthLabel})
+                </Text>
+                <BadgePill
+                  label={
+                    !summary.monthlyPlan.hasOverallBudget
+                      ? "Budget Not Set"
+                      : summary.monthlyPlan.isOverBudget
+                        ? "Over Budget"
+                        : "Spendable"
+                  }
+                  tone={
+                    !summary.monthlyPlan.hasOverallBudget
+                      ? "neutral"
+                      : summary.monthlyPlan.isOverBudget
+                        ? "expense"
+                        : "income"
+                  }
+                />
+              </View>
+              {summary.monthlyPlan.hasOverallBudget &&
+              summary.monthlyPlan.availableBudget !== null ? (
+                <>
+                  <Text
+                    style={{
+                      fontSize: 26,
+                      fontWeight: "800",
+                      color: summary.monthlyPlan.isOverBudget
+                        ? theme.expense
+                        : theme.income,
+                    }}
+                  >
+                    {formatCurrency(summary.monthlyPlan.availableBudget, currency)}
+                  </Text>
+                  <Text style={[styles.kpiFoot, { color: theme.textMuted }]}>
+                    {summary.monthlyPlan.isOverBudget
+                      ? `Over budget by ${formatCurrency(summary.monthlyPlan.overBudgetAmount, currency)} · Budget ${formatCurrency(summary.monthlyPlan.monthlyBudgetLimit ?? 0, currency)} − Expenses ${formatCurrency(summary.monthlyExpenses, currency)}`
+                      : `Monthly Budget ${formatCurrency(summary.monthlyPlan.monthlyBudgetLimit ?? 0, currency)} − Expenses ${formatCurrency(summary.monthlyExpenses, currency)}`}
+                  </Text>
+                </>
+              ) : (
+                <>
+                  <Text style={{ fontSize: 22, fontWeight: "800", color: theme.text }}>
+                    Not set
+                  </Text>
+                  <Text style={[styles.kpiFoot, { color: theme.primary }]}>
+                    Tap to set your Overall Monthly Budget in Budgets
+                  </Text>
+                </>
+              )}
+            </Card>
+          </Pressable>
+
+          {summary.monthlyPlan.isOverBudget ? (
+            <StatusBanner
+              kind="error"
+              message={`Monthly expenses exceeded your ${formatCurrency(summary.monthlyPlan.monthlyBudgetLimit ?? 0, currency)} budget by ${formatCurrency(summary.monthlyPlan.overBudgetAmount, currency)}.`}
+            />
+          ) : null}
+
+          {summary.monthlyPlan.hasBudgetShortfall ? (
+            <StatusBanner
+              kind="error"
+              message={`Budget shortfall: your ${formatCurrency(summary.monthlyPlan.monthlyBudgetLimit ?? 0, currency)} budget exceeds this month's ${formatCurrency(summary.monthlyIncome, currency)} income by ${formatCurrency(summary.monthlyPlan.budgetShortfallAmount, currency)}.`}
+            />
+          ) : null}
+
           <View style={styles.kpiGrid}>
             <Card style={styles.kpiCard}>
               <Text style={[styles.kpiLabel, { color: theme.textMuted }]}>
-                Total Balance
+                Total Monthly Income
               </Text>
-              <Text style={[styles.kpiValue, { color: theme.text }]}>
-                {formatCurrency(summary.totalBalance, currency)}
+              <Text style={[styles.kpiValue, { color: theme.income }]}>
+                {formatCurrency(summary.monthlyIncome, currency)}
               </Text>
               <Text style={[styles.kpiFoot, { color: theme.textMuted }]}>
-                {summary.transactionCount} entries recorded
+                All-time: {formatCurrency(summary.totalIncome, currency)}
               </Text>
             </Card>
 
             <Card style={styles.kpiCard}>
               <Text style={[styles.kpiLabel, { color: theme.textMuted }]}>
-                Monthly Savings
+                Monthly Budget
+              </Text>
+              <Text style={[styles.kpiValue, { color: theme.text }]}>
+                {summary.monthlyPlan.hasOverallBudget &&
+                summary.monthlyPlan.monthlyBudgetLimit !== null
+                  ? formatCurrency(summary.monthlyPlan.monthlyBudgetLimit, currency)
+                  : "Not set"}
+              </Text>
+              <Text style={[styles.kpiFoot, { color: theme.textMuted }]}>
+                Spending cap only
+              </Text>
+            </Card>
+
+            <Card style={styles.kpiCard}>
+              <Text style={[styles.kpiLabel, { color: theme.textMuted }]}>
+                Total Monthly Expenses
+              </Text>
+              <Text style={[styles.kpiValue, { color: theme.expense }]}>
+                {formatCurrency(summary.monthlyExpenses, currency)}
+              </Text>
+              <Text style={[styles.kpiFoot, { color: theme.textMuted }]}>
+                All-time: {formatCurrency(summary.totalExpenses, currency)}
+              </Text>
+            </Card>
+
+            <Card style={styles.kpiCard}>
+              <Text style={[styles.kpiLabel, { color: theme.textMuted }]}>
+                {summary.monthlyPlan.hasBudgetShortfall
+                  ? "Budget Shortfall"
+                  : summary.monthlyPlan.hasOverallBudget
+                    ? "Reserved Savings"
+                    : "Monthly Net"}
               </Text>
               <Text
                 style={[
                   styles.kpiValue,
                   {
-                    color:
-                      summary.monthlySavings >= 0
+                    color: summary.monthlyPlan.hasOverallBudget
+                      ? summary.monthlyPlan.hasBudgetShortfall
+                        ? theme.expense
+                        : theme.primary
+                      : summary.monthlySavings >= 0
                         ? theme.income
                         : theme.expense,
                   },
                 ]}
               >
-                {formatCurrency(summary.monthlySavings, currency)}
+                {summary.monthlyPlan.hasOverallBudget &&
+                summary.monthlyPlan.reservedSavings !== null
+                  ? formatCurrency(summary.monthlyPlan.reservedSavings, currency)
+                  : formatCurrency(summary.monthlySavings, currency)}
               </Text>
               <Text style={[styles.kpiFoot, { color: theme.textMuted }]}>
-                {summary.monthlySavingsRatePct !== null
-                  ? `${summary.monthlySavingsRatePct}% savings rate`
-                  : summary.currentMonthLabel}
-              </Text>
-            </Card>
-
-            <Card style={styles.kpiCard}>
-              <Text style={[styles.kpiLabel, { color: theme.textMuted }]}>
-                Total Income
-              </Text>
-              <Text style={[styles.kpiValue, { color: theme.income }]}>
-                {formatCurrency(summary.totalIncome, currency)}
-              </Text>
-              <Text style={[styles.kpiFoot, { color: theme.textMuted }]}>
-                Month: {formatCurrency(summary.monthlyIncome, currency)}
-              </Text>
-            </Card>
-
-            <Card style={styles.kpiCard}>
-              <Text style={[styles.kpiLabel, { color: theme.textMuted }]}>
-                Total Expenses
-              </Text>
-              <Text style={[styles.kpiValue, { color: theme.expense }]}>
-                {formatCurrency(summary.totalExpenses, currency)}
-              </Text>
-              <Text style={[styles.kpiFoot, { color: theme.textMuted }]}>
-                Month: {formatCurrency(summary.monthlyExpenses, currency)}
+                {summary.monthlyPlan.hasOverallBudget
+                  ? summary.monthlyPlan.hasBudgetShortfall
+                    ? `Short by ${formatCurrency(summary.monthlyPlan.budgetShortfallAmount, currency)}`
+                    : "Income − Monthly Budget"
+                  : `All-time net: ${formatCurrency(summary.totalBalance, currency)}`}
               </Text>
             </Card>
           </View>

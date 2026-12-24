@@ -261,8 +261,10 @@ export function AnalyticsWorkspace({
                     </span>
                   </span>
                 </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-muted-foreground">Monthly Savings</span>
+                <div className="flex items-center justify-between border-b border-border/60 pb-2">
+                  <span className="text-muted-foreground">
+                    Actual Net (Income − Expenses)
+                  </span>
                   <span
                     className={`font-semibold tabular-nums ${
                       summary.monthComparison.currentSavings >= 0
@@ -274,6 +276,41 @@ export function AnalyticsWorkspace({
                     <span className="text-xs text-muted-foreground">
                       (prev {formatCurrency(summary.monthComparison.previousSavings, currency)})
                     </span>
+                  </span>
+                </div>
+                <div className="flex items-center justify-between border-b border-border/60 pb-2">
+                  <span className="text-muted-foreground">
+                    Monthly Budget / Available
+                  </span>
+                  <span className="font-semibold tabular-nums text-foreground">
+                    {summary.currentMonthBudgetPlan.hasOverallBudget &&
+                    summary.currentMonthBudgetPlan.availableBudget !== null
+                      ? `${formatCurrency(summary.currentMonthBudgetPlan.monthlyBudgetLimit ?? 0, currency)} / ${formatCurrency(summary.currentMonthBudgetPlan.availableBudget, currency)} left`
+                      : "No budget set"}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-muted-foreground">
+                    {summary.currentMonthBudgetPlan.hasBudgetShortfall
+                      ? "Budget Shortfall"
+                      : "Reserved Savings (Income − Budget)"}
+                  </span>
+                  <span
+                    className={`font-semibold tabular-nums ${
+                      !summary.currentMonthBudgetPlan.hasOverallBudget
+                        ? "text-muted-foreground"
+                        : summary.currentMonthBudgetPlan.hasBudgetShortfall
+                          ? "text-rose-600 dark:text-rose-400"
+                          : "text-sky-600 dark:text-sky-400"
+                    }`}
+                  >
+                    {summary.currentMonthBudgetPlan.hasOverallBudget &&
+                    summary.currentMonthBudgetPlan.reservedSavings !== null
+                      ? formatCurrency(
+                          summary.currentMonthBudgetPlan.reservedSavings,
+                          currency
+                        )
+                      : "—"}
                   </span>
                 </div>
               </CardContent>

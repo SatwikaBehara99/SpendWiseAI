@@ -11,7 +11,10 @@ import {
 import { useFocusEffect } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import type { BudgetItemProgress } from "@shared/lib/finance/budgets-math";
-import { getLocalMonthKey } from "@shared/lib/finance/summary";
+import {
+  getLocalMonthKey,
+  type MonthlyBudgetPlanSummary,
+} from "@shared/lib/finance/summary";
 import { useAuth } from "@/context/AuthContext";
 import { useAppTheme } from "@/context/ThemeContext";
 import { formatCurrency } from "@/lib/currency";
@@ -47,6 +50,8 @@ export default function BudgetsScreen() {
     BudgetItemProgress[]
   >([]);
   const [totalSpent, setTotalSpent] = React.useState(0);
+  const [monthlyPlan, setMonthlyPlan] =
+    React.useState<MonthlyBudgetPlanSummary | null>(null);
   const [categories, setCategories] = React.useState<MobileCategoryOption[]>(
     []
   );
@@ -95,6 +100,7 @@ export default function BudgetsScreen() {
       setOverallBudget(budgetRes.overallBudget);
       setCategoryBudgets(budgetRes.categoryBudgets);
       setTotalSpent(budgetRes.totalMonthlySpent);
+      setMonthlyPlan(budgetRes.monthlyPlan);
       setCategories(
         cats.filter((c) => c.type === "expense" && !c.is_archived)
       );
@@ -313,8 +319,90 @@ export default function BudgetsScreen() {
 
       <StatusBanner
         kind="info"
-        message="Budgets set monthly spending limits only and never add or deduct from your Total Balance or Monthly Savings."
+        message="Monthly Budget is a spending cap only. Available Budget = Budget − Expenses, and Reserved Savings = Income − Budget."
       />
+
+      {monthlyPlan ? (
+        <Card style={{ gap: 8 }}>
+          <Text style={[styles.cardTitle, { color: theme.text }]}>
+            Monthly Plan Summary ({month})
+          </Text>
+          <View style={styles.rowBetween}>
+            <Text style={{ fontSize: 13, color: theme.textMuted }}>
+              Total Monthly Income
+            </Text>
+            <Text style={{ fontSize: 13, fontWeight: "700", color: theme.income }}>
+              {formatCurrency(monthlyPlan.monthlyIncome, currency)}
+            </Text>
+          </View>
+          <View style={styles.rowBetween}>
+            <Text style={{ fontSize: 13, color: theme.textMuted }}>
+              Monthly Spending Budget
+            </Text>
+            <Text style={{ fontSize: 13, fontWeight: "700", color: theme.text }}>
+              {monthlyPlan.hasOverallBudget && monthlyPlan.monthlyBudgetLimit !== null
+                ? formatCurrency(monthlyPlan.monthlyBudgetLimit, currency)
+                : "Not set"}
+            </Text>
+          </View>
+          <View style={styles.rowBetween}>
+            <Text style={{ fontSize: 13, color: theme.textMuted }}>
+              Total Monthly Expenses
+            </Text>
+            <Text style={{ fontSize: 13, fontWeight: "700", color: theme.expense }}>
+              {formatCurrency(monthlyPlan.monthlyExpenses, currency)}
+            </Text>
+          </View>
+          <View style={styles.rowBetween}>
+            <Text style={{ fontSize: 13, fontWeight: "600", color: theme.text }}>
+              Available Budget
+            </Text>
+            <Text
+              style={{
+                fontSize: 14,
+                fontWeight: "800",
+                color: !monthlyPlan.hasOverallBudget
+                  ? theme.textMuted
+                  : monthlyPlan.isOverBudget
+                    ? theme.expense
+                    : theme.income,
+              }}
+            >
+              {monthlyPlan.hasOverallBudget && monthlyPlan.availableBudget !== null
+                ? formatCurrency(monthlyPlan.availableBudget, currency)
+                : "Not set"}
+            </Text>
+          </View>
+          <View style={styles.rowBetween}>
+            <Text style={{ fontSize: 13, fontWeight: "600", color: theme.text }}>
+              {monthlyPlan.hasBudgetShortfall
+                ? "Budget Shortfall"
+                : "Reserved Savings"}
+            </Text>
+            <Text
+              style={{
+                fontSize: 14,
+                fontWeight: "800",
+                color: !monthlyPlan.hasOverallBudget
+                  ? theme.textMuted
+                  : monthlyPlan.hasBudgetShortfall
+                    ? theme.expense
+                    : theme.primary,
+              }}
+            >
+              {monthlyPlan.hasOverallBudget && monthlyPlan.reservedSavings !== null
+                ? formatCurrency(monthlyPlan.reservedSavings, currency)
+                : "Not set"}
+            </Text>
+          </View>
+          {monthlyPlan.hasBudgetShortfall ? (
+            <StatusBanner
+              kind="error"
+              message={`Budget exceeds this month's income by ${formatCurrency(monthlyPlan.budgetShortfallAmount, currency)}.`}
+            />
+          ) : null}
+        </Card>
+      ) : null}
 
       {loading ? (
         <View style={{ gap: 10 }}>

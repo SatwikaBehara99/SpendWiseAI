@@ -9,6 +9,8 @@ import {
   cleanupStaleCsvExports,
   CSV_EXPORT_PREFIX,
 } from "./csv-cleanup";
+import { fetchAiInsightsList } from "./finance";
+import { normalizeAiInsightRow } from "./insights-format";
 import { getSupabaseClient } from "./supabase";
 
 export { getApiBaseUrl, isWebApiConfigured };
@@ -45,10 +47,15 @@ async function getAccessToken(): Promise<string> {
 export async function fetchApiHealth(): Promise<{
   reachable: boolean;
   aiConfigured: boolean | null;
+  error: string | null;
 }> {
   const baseUrl = getApiBaseUrl();
   if (!baseUrl) {
-    return { reachable: false, aiConfigured: false };
+    return {
+      reachable: false,
+      aiConfigured: false,
+      error: "Backend API URL is not configured in this build.",
+    };
   }
 
   const controller = new AbortController();
@@ -58,22 +65,104 @@ export async function fetchApiHealth(): Promise<{
       signal: controller.signal,
     });
     if (!response.ok) {
-      return { reachable: false, aiConfigured: null };
+      return {
+        reachable: false,
+        aiConfigured: null,
+        error: `Backend health check returned HTTP ${response.status}.`,
+      };
     }
     const payload = (await response.json().catch(() => ({}))) as {
       status?: string;
       aiConfigured?: boolean;
     };
+    const ok = payload.status === "ok";
     return {
-      reachable: payload.status === "ok",
+      reachable: ok,
       aiConfigured:
         typeof payload.aiConfigured === "boolean" ? payload.aiConfigured : null,
+      error: ok ? null : "Unexpected backend health response.",
     };
-  } catch {
-    return { reachable: false, aiConfigured: null };
+  } catch (err) {
+    const isTimeout = err instanceof Error && err.name === "AbortError";
+    return {
+      reachable: false,
+      aiConfigured: null,
+      error: isTimeout
+        ? "Backend health check timed out."
+        : "Unable to reach the SpendWise AI backend server.",
+    };
   } finally {
     clearTimeout(timer);
   }
+}
+
+export async function fetchAiInsightsApi(workspaceId: string): Promise<{
+  insights: AiInsightRow[];
+  geminiConfigured: boolean | null;
+  source: "api" | "supabase";
+}> {
+  const baseUrl = getApiBaseUrl();
+  if (!baseUrl) {
+    const direct = await fetchAiInsightsList(workspaceId);
+    return {
+      insights: direct.map(normalizeAiInsightRow),
+      geminiConfigured: null,
+      source: "supabase",
+    };
+  }
+
+  const token = await getAccessToken();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 12000);
+
+  let response: Response;
+  try {
+    response = await fetch(
+      `${baseUrl}/api/ai/insights?workspaceId=${encodeURIComponent(workspaceId)}`,
+      {
+        method: "GET",
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+        signal: controller.signal,
+      }
+    );
+  } catch (err) {
+    if (err instanceof Error && err.name === "AbortError") {
+      throw new Error(
+        "Timed out while loading saved AI insights from the backend."
+      );
+    }
+    throw new Error(
+      "Unable to reach the SpendWise AI backend to load saved reports."
+    );
+  } finally {
+    clearTimeout(timer);
+  }
+
+  const payload = (await response.json().catch(() => ({}))) as {
+    insights?: AiInsightRow[];
+    geminiConfigured?: boolean;
+    error?: string;
+  };
+
+  if (!response.ok) {
+    const message =
+      payload.error ??
+      (response.status === 401
+        ? "Your session is no longer valid. Please sign out and sign in again."
+        : `Unable to load saved AI insights (HTTP ${response.status}).`);
+    throw new Error(message);
+  }
+
+  return {
+    insights: (payload.insights ?? []).map(normalizeAiInsightRow),
+    geminiConfigured:
+      typeof payload.geminiConfigured === "boolean"
+        ? payload.geminiConfigured
+        : null,
+    source: "api",
+  };
 }
 
 export async function requestAiInsights(
@@ -134,7 +223,7 @@ export async function requestAiInsights(
     throw new Error(message);
   }
 
-  return payload.insight;
+  return normalizeAiInsightRow(payload.insight);
 }
 
 export async function deleteAiInsightApi(

@@ -322,8 +322,10 @@ export default function AnalyticsScreen() {
                 {formatCurrency(summary.monthComparison.previousExpenses, currency)})
               </Text>
             </View>
-            <View style={[styles.pmRow, { borderBottomWidth: 0, paddingBottom: 0 }]}>
-              <Text style={{ fontSize: 13, color: theme.text }}>Net Savings</Text>
+            <View style={[styles.pmRow, { borderBottomColor: theme.border }]}>
+              <Text style={{ fontSize: 13, color: theme.text }}>
+                Actual Net (Income − Expenses)
+              </Text>
               <Text
                 style={{
                   fontSize: 13,
@@ -336,6 +338,56 @@ export default function AnalyticsScreen() {
               >
                 {formatCurrency(summary.monthComparison.currentSavings, currency)} (vs{" "}
                 {formatCurrency(summary.monthComparison.previousSavings, currency)})
+              </Text>
+            </View>
+            <View style={[styles.pmRow, { borderBottomColor: theme.border }]}>
+              <Text style={{ fontSize: 13, color: theme.text }}>
+                Available Budget
+              </Text>
+              <Text
+                style={{
+                  fontSize: 13,
+                  fontWeight: "700",
+                  color: !summary.currentMonthBudgetPlan.hasOverallBudget
+                    ? theme.textMuted
+                    : summary.currentMonthBudgetPlan.isOverBudget
+                      ? theme.expense
+                      : theme.income,
+                }}
+              >
+                {summary.currentMonthBudgetPlan.hasOverallBudget &&
+                summary.currentMonthBudgetPlan.availableBudget !== null
+                  ? formatCurrency(
+                      summary.currentMonthBudgetPlan.availableBudget,
+                      currency
+                    )
+                  : "Not set"}
+              </Text>
+            </View>
+            <View style={[styles.pmRow, { borderBottomWidth: 0, paddingBottom: 0 }]}>
+              <Text style={{ fontSize: 13, color: theme.text }}>
+                {summary.currentMonthBudgetPlan.hasBudgetShortfall
+                  ? "Budget Shortfall"
+                  : "Reserved Savings"}
+              </Text>
+              <Text
+                style={{
+                  fontSize: 13,
+                  fontWeight: "700",
+                  color: !summary.currentMonthBudgetPlan.hasOverallBudget
+                    ? theme.textMuted
+                    : summary.currentMonthBudgetPlan.hasBudgetShortfall
+                      ? theme.expense
+                      : theme.primary,
+                }}
+              >
+                {summary.currentMonthBudgetPlan.hasOverallBudget &&
+                summary.currentMonthBudgetPlan.reservedSavings !== null
+                  ? formatCurrency(
+                      summary.currentMonthBudgetPlan.reservedSavings,
+                      currency
+                    )
+                  : "Not set"}
               </Text>
             </View>
           </Card>

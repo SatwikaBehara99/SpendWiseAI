@@ -11,6 +11,8 @@ import {
 } from "../../src/lib/finance/receipts";
 import { computeBudgetProgressList } from "../../src/lib/finance/budgets-math";
 import { computeNextDueDate } from "../../src/lib/finance/bills-math";
+import { computeMonthlyBudgetPlan } from "../../src/lib/finance/summary";
+import { normalizeAiInsightRow } from "../src/lib/insights-format";
 import { getApiBaseUrl, isWebApiConfigured } from "../src/lib/api-config";
 import { cleanupStaleCsvExports } from "../src/lib/csv-cleanup";
 import {
@@ -209,4 +211,57 @@ test("mobile budget isolation prevents overall duplicate confusion and category 
   assert.equal(result.overallBudget?.remaining_amount, 74500);
   assert.equal(result.categoryBudgets[0]?.status, "exceeded");
   assert.equal(result.categoryBudgets[0]?.remaining_amount, -500);
+});
+
+test("mobile shares computeMonthlyBudgetPlan for Examples A and B and income-vs-budget separation", () => {
+  const exA = computeMonthlyBudgetPlan({
+    monthKey: "2026-12",
+    monthlyIncome: 200000,
+    monthlyExpenses: 200,
+    overallBudgetLimit: 100000,
+  });
+  assert.equal(exA.availableBudget, 99800);
+  assert.equal(exA.reservedSavings, 100000);
+
+  const exB = computeMonthlyBudgetPlan({
+    monthKey: "2026-12",
+    monthlyIncome: 250000,
+    monthlyExpenses: 200,
+    overallBudgetLimit: 80000,
+  });
+  assert.equal(exB.availableBudget, 79800);
+  assert.equal(exB.reservedSavings, 170000);
+});
+
+test("mobile AI insight normalizer parses stringified recommendations, uppercase priority, and nullable savings", () => {
+  const normalized = normalizeAiInsightRow({
+    id: "ins-1",
+    workspace_id: "ws-1",
+    requested_by: "u-1",
+    period_start: "2026-11-24",
+    period_end: "2026-12-24",
+    summary: "Strong savings margin this month.",
+    recommendations: JSON.stringify([
+      {
+        title: "Automate SIP transfer",
+        detail: "Move reserved savings early in the month.",
+        priority: "HIGH",
+        potential_monthly_savings: null,
+      },
+      {
+        title: "Audit subscriptions",
+        detail: "Cancel unused streaming memberships.",
+        priority: "Low",
+        potential_monthly_savings: 499,
+      },
+    ]) as unknown as [],
+    model: "gemini-3.5-flash-lite",
+    created_at: "2026-12-24T04:00:00Z",
+  });
+
+  assert.equal(normalized.recommendations.length, 2);
+  assert.equal(normalized.recommendations[0]?.priority, "high");
+  assert.equal(normalized.recommendations[0]?.potential_monthly_savings, undefined);
+  assert.equal(normalized.recommendations[1]?.priority, "low");
+  assert.equal(normalized.recommendations[1]?.potential_monthly_savings, 499);
 });

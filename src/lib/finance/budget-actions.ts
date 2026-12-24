@@ -148,5 +148,6 @@ export async function deleteBudgetAction(
 
   revalidatePath("/budgets");
   revalidatePath("/dashboard");
+  revalidatePath("/analytics");
   return { success: true, message: "Budget removed." };
 }

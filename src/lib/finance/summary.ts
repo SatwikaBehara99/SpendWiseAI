@@ -47,6 +47,21 @@ export interface MonthlyCashflowPoint {
   net: number;
 }
 
+export interface MonthlyBudgetPlanSummary {
+  monthKey: string;
+  monthlyIncome: number;
+  monthlyExpenses: number;
+  monthlyBudgetLimit: number | null;
+  hasOverallBudget: boolean;
+  availableBudget: number | null;
+  isOverBudget: boolean;
+  overBudgetAmount: number;
+  reservedSavings: number | null;
+  hasBudgetShortfall: boolean;
+  budgetShortfallAmount: number;
+  actualMonthlyNet: number;
+}
+
 export interface FinancialDashboardSummary {
   totalBalance: number;
   totalIncome: number;
@@ -55,6 +70,7 @@ export interface FinancialDashboardSummary {
   monthlyExpenses: number;
   monthlySavings: number;
   monthlySavingsRatePct: number | null;
+  monthlyPlan: MonthlyBudgetPlanSummary;
   currentMonthKey: string;
   currentMonthLabel: string;
   transactionCount: number;
@@ -313,9 +329,71 @@ export function aggregateExpensesByCategory(
     }));
 }
 
+/**
+ * Computes the monthly income vs spending budget vs reserved savings model:
+ * - Available Budget = Monthly Budget - Total Monthly Expenses
+ * - Reserved Savings = Total Monthly Income - Monthly Spending Budget
+ */
+export function computeMonthlyBudgetPlan(params: {
+  monthKey: string;
+  monthlyIncome: number | string | null | undefined;
+  monthlyExpenses: number | string | null | undefined;
+  overallBudgetLimit?: number | string | null;
+}): MonthlyBudgetPlanSummary {
+  const round2 = (n: number) => Math.round(n * 100) / 100;
+  const monthlyIncome = round2(Math.max(0, parseAmount(params.monthlyIncome)));
+  const monthlyExpenses = round2(Math.max(0, parseAmount(params.monthlyExpenses)));
+  const parsedLimit = parseAmount(params.overallBudgetLimit);
+  const hasOverallBudget = parsedLimit > 0;
+  const monthlyBudgetLimit = hasOverallBudget ? round2(parsedLimit) : null;
+  const actualMonthlyNet = round2(monthlyIncome - monthlyExpenses);
+
+  if (monthlyBudgetLimit === null) {
+    return {
+      monthKey: params.monthKey,
+      monthlyIncome,
+      monthlyExpenses,
+      monthlyBudgetLimit: null,
+      hasOverallBudget: false,
+      availableBudget: null,
+      isOverBudget: false,
+      overBudgetAmount: 0,
+      reservedSavings: null,
+      hasBudgetShortfall: false,
+      budgetShortfallAmount: 0,
+      actualMonthlyNet,
+    };
+  }
+
+  const availableBudget = round2(monthlyBudgetLimit - monthlyExpenses);
+  const isOverBudget = availableBudget < 0;
+  const overBudgetAmount = isOverBudget ? round2(Math.abs(availableBudget)) : 0;
+  const reservedSavings = round2(monthlyIncome - monthlyBudgetLimit);
+  const hasBudgetShortfall = reservedSavings < 0;
+  const budgetShortfallAmount = hasBudgetShortfall
+    ? round2(Math.abs(reservedSavings))
+    : 0;
+
+  return {
+    monthKey: params.monthKey,
+    monthlyIncome,
+    monthlyExpenses,
+    monthlyBudgetLimit,
+    hasOverallBudget: true,
+    availableBudget,
+    isOverBudget,
+    overBudgetAmount,
+    reservedSavings,
+    hasBudgetShortfall,
+    budgetShortfallAmount,
+    actualMonthlyNet,
+  };
+}
+
 export function buildFinancialDashboardSummary(
   rawRows: RawDashboardTransactionRow[],
-  referenceDate: Date = new Date()
+  referenceDate: Date = new Date(),
+  overallBudgetLimit?: number | string | null
 ): FinancialDashboardSummary {
   const transactions = normalizeTransactions(rawRows);
   const months = getRecentMonths(referenceDate, 6);
@@ -389,6 +467,13 @@ export function buildFinancialDashboardSummary(
     (point) => point.income > 0 || point.expenses > 0
   );
 
+  const monthlyPlan = computeMonthlyBudgetPlan({
+    monthKey: currentMonthKey,
+    monthlyIncome: monthlyIncomeRounded,
+    monthlyExpenses: monthlyExpensesRounded,
+    overallBudgetLimit,
+  });
+
   return {
     totalBalance,
     totalIncome: totalIncomeRounded,
@@ -397,6 +482,7 @@ export function buildFinancialDashboardSummary(
     monthlyExpenses: monthlyExpensesRounded,
     monthlySavings,
     monthlySavingsRatePct,
+    monthlyPlan,
     currentMonthKey,
     currentMonthLabel: currentMonth.fullLabel,
     transactionCount: transactions.length,

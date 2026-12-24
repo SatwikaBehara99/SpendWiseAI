@@ -1,9 +1,12 @@
 import {
   buildFinancialDashboardSummary,
+  computeMonthlyBudgetPlan,
   getLocalIsoDate,
+  getLocalMonthKey,
   localCalendarAsUtcDate,
   parseAmount,
   type FinancialDashboardSummary,
+  type MonthlyBudgetPlanSummary,
   type RawDashboardTransactionRow,
 } from "@shared/lib/finance/summary";
 import {
@@ -48,6 +51,7 @@ import type {
   WorkspaceRole,
 } from "@shared/types/database";
 import { resolveWorkspaceCurrency } from "./currency";
+import { normalizeAiInsightRow } from "./insights-format";
 import { getSupabaseClient } from "./supabase";
 
 export const MOBILE_TX_PAGE_SIZE = 15;
@@ -125,8 +129,26 @@ export async function fetchDashboardSummary(
   workspaceId: string
 ): Promise<FinancialDashboardSummary> {
   try {
-    const rows = await fetchAllWorkspaceTransactions(workspaceId);
-    return buildFinancialDashboardSummary(rows, localCalendarAsUtcDate());
+    const supabase = getSupabaseClient();
+    const refDate = localCalendarAsUtcDate();
+    const currentMonthDate = `${getLocalMonthKey()}-01`;
+
+    const [rows, overallBudgetRes] = await Promise.all([
+      fetchAllWorkspaceTransactions(workspaceId),
+      supabase
+        .from("budgets")
+        .select("limit_amount")
+        .eq("workspace_id", workspaceId)
+        .eq("month", currentMonthDate)
+        .is("category_id", null)
+        .maybeSingle(),
+    ]);
+
+    return buildFinancialDashboardSummary(
+      rows,
+      refDate,
+      overallBudgetRes.data?.limit_amount ?? null
+    );
   } catch {
     throw new Error("Unable to load dashboard summary.");
   }
@@ -642,6 +664,8 @@ export async function fetchWorkspaceBudgets(
   overallBudget: BudgetItemProgress | null;
   categoryBudgets: BudgetItemProgress[];
   totalMonthlySpent: number;
+  monthlyIncome: number;
+  monthlyPlan: MonthlyBudgetPlanSummary;
 }> {
   const supabase = getSupabaseClient();
   const { monthDate, nextMonthDate } = getMonthDateBounds(monthPrefix);
@@ -662,9 +686,8 @@ export async function fetchWorkspaceBudgets(
     const to = offset + FULL_FETCH_BATCH_SIZE - 1;
     const txRes = await supabase
       .from("transactions")
-      .select("category_id, amount")
+      .select("id, type, category_id, amount")
       .eq("workspace_id", workspaceId)
-      .eq("type", "expense")
       .gte("transaction_date", monthDate)
       .lt("transaction_date", nextMonthDate)
       .order("transaction_date", { ascending: false })
@@ -688,10 +711,35 @@ export async function fetchWorkspaceBudgets(
     throw new Error("Unable to load monthly budgets.");
   }
 
-  return computeBudgetProgressList(
+  const seenIds = new Set<string>();
+  let monthlyIncome = 0;
+  for (const tx of txRows) {
+    if (tx.id) {
+      if (seenIds.has(tx.id)) continue;
+      seenIds.add(tx.id);
+    }
+    if (tx.type === "income") {
+      const amt = parseAmount(tx.amount);
+      if (amt > 0) monthlyIncome += amt;
+    }
+  }
+  monthlyIncome = Math.round(monthlyIncome * 100) / 100;
+
+  const computed = computeBudgetProgressList(
     (budgetsRes.data ?? []) as unknown as BudgetRowInput[],
     txRows
   );
+
+  return {
+    ...computed,
+    monthlyIncome,
+    monthlyPlan: computeMonthlyBudgetPlan({
+      monthKey: monthPrefix,
+      monthlyIncome,
+      monthlyExpenses: computed.totalMonthlySpent,
+      overallBudgetLimit: computed.overallBudget?.limit_amount ?? null,
+    }),
+  };
 }
 
 export async function upsertWorkspaceBudget(params: {
@@ -946,7 +994,9 @@ export async function fetchAnalyticsSummary(
   range: AnalyticsRange,
   customRange?: AnalyticsCustomDateRange
 ): Promise<AnalyticsSummary> {
+  const supabase = getSupabaseClient();
   const refDate = localCalendarAsUtcDate();
+  const currentMonthDate = `${getLocalMonthKey()}-01`;
   const customFrom = customRange?.from?.trim() || null;
   const rangeFrom = customFrom ?? getAnalyticsStartDate(range, refDate);
   const prevMonthStart = new Date(
@@ -958,11 +1008,26 @@ export async function fetchAnalyticsSummary(
     rangeFrom && rangeFrom > prevMonthStart ? prevMonthStart : rangeFrom;
 
   try {
-    const rows = await fetchAllWorkspaceTransactions(
-      workspaceId,
-      customFrom ? null : fetchFrom
+    const [rows, overallBudgetRes] = await Promise.all([
+      fetchAllWorkspaceTransactions(
+        workspaceId,
+        customFrom ? null : fetchFrom
+      ),
+      supabase
+        .from("budgets")
+        .select("limit_amount")
+        .eq("workspace_id", workspaceId)
+        .eq("month", currentMonthDate)
+        .is("category_id", null)
+        .maybeSingle(),
+    ]);
+    return buildAnalyticsData(
+      rows,
+      range,
+      refDate,
+      customRange,
+      overallBudgetRes.data?.limit_amount ?? null
     );
-    return buildAnalyticsData(rows, range, refDate, customRange);
   } catch {
     throw new Error("Unable to load analytics.");
   }
@@ -972,6 +1037,15 @@ export async function fetchAiInsightsList(
   workspaceId: string
 ): Promise<AiInsightRow[]> {
   const supabase = getSupabaseClient();
+  const {
+    data: { session },
+  } = await supabase.auth.getSession();
+
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  if (session?.expires_at && session.expires_at - nowSeconds < 60) {
+    await supabase.auth.refreshSession().catch(() => undefined);
+  }
+
   const { data, error } = await supabase
     .from("ai_insights")
     .select("*")
@@ -980,10 +1054,10 @@ export async function fetchAiInsightsList(
     .limit(20);
 
   if (error) {
-    throw new Error("Unable to load AI insights.");
+    throw new Error("Unable to load saved AI insights from your workspace.");
   }
 
-  return (data ?? []) as AiInsightRow[];
+  return ((data ?? []) as AiInsightRow[]).map(normalizeAiInsightRow);
 }
 
 export interface MobileWorkspaceMember {
